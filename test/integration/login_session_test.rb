@@ -11,7 +11,10 @@ class LoginSessionTest < ActionDispatch::IntegrationTest
   # be the session that comes out the other side holding an authenticated
   # user_id.
   test "logging in starts a new session rather than adopting the visitor's" do
-    get login_path
+    # Stubbed like the login itself: building the real OAuth client needs HCB
+    # credentials in the environment, which a bare checkout (or CI) doesn't have.
+    ENV["HCB_OAUTH_REDIRECT_URI"] ||= "http://www.example.com/auth/hcb/callback"
+    Hcb.stub(:oauth_client, FakeHcbOauth.new({})) { get login_path }
     before = session.id
 
     assert before.present?, "expected the pre-login request to establish a session"
