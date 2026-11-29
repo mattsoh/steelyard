@@ -31,6 +31,21 @@ module ActiveSupport
   end
 end
 
+# Nearly every test builds its users with User.create! and means "someone who is
+# allowed to be here". In production that is something HCB has to have said
+# recently (see Hcb::StaffGate), and a user it hasn't spoken for is re-checked
+# against HCB on their next request -- which here would be a real network call.
+# So a user created without a word about it starts out freshly verified; a test
+# about the gate itself says otherwise by setting `hcb_staff_checked_at`.
+class User
+  before_create do
+    next if hcb_staff_checked_at
+
+    self.hcb_staff = true
+    self.hcb_staff_checked_at = Time.current
+  end
+end
+
 # Integration tests can't write the session directly, so signing in means
 # walking the app's own HCB login with the OAuth client stubbed out. Worth it
 # over a shortcut: what the callback does on the way back -- returning the user

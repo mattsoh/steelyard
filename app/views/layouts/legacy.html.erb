@@ -8,6 +8,8 @@
 <%= render "shared/favicons" %>
 <script nonce="<%= content_security_policy_nonce %>">
   window.HCB_ORGANIZATION_ID = <%= raw organization_id.to_json %>;
+  <%# Whose browser storage this is -- see legacy/storage_owner.js. %>
+  window.STEELYARD_USER_ID = <%= raw current_user.id.to_json %>;
   <%# The slug (falling back to the id) is what the shareable match links are
       built from, so a link copied out of the popup reads the same as the URL
       the person copying it is looking at. %>
@@ -64,7 +66,7 @@
   <ul id="activity-body"></ul>
 </section>
 
-<%= javascript_include_tag "legacy/hcb_csrf_shim", "legacy/details", "legacy/windowed_list", "legacy/activity", "legacy/sync_progress", "legacy/match_detail", "legacy/streaming", "legacy/csv" %>
+<%= javascript_include_tag "legacy/storage_owner", "legacy/hcb_csrf_shim", "legacy/details", "legacy/windowed_list", "legacy/activity", "legacy/sync_progress", "legacy/match_detail", "legacy/streaming", "legacy/csv" %>
 <%= yield :page_scripts %>
 </body>
 </html>

@@ -43,6 +43,13 @@ module TokenAuthenticated
     end
 
     @current_user = @api_token.user
+    # A token stands in for its owner, so it stops working when they stop
+    # being HCB staff -- however long ago it was minted. The gate revokes it
+    # (and every other token of theirs) as it says no.
+    unless Hcb::StaffGate.allows?(@current_user)
+      return render_token_error(Hcb::StaffGate::DENIED_MESSAGE, :forbidden)
+    end
+
     @api_token.touch_last_used!
   end
 

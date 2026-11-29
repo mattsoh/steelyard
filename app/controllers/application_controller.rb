@@ -47,7 +47,33 @@ class ApplicationController < ActionController::Base
   helper_method :current_user
 
   def require_login!
-    redirect_to root_path unless current_user
+    return redirect_to root_path unless current_user
+
+    require_staff!
+  end
+
+  # Being logged in isn't enough on its own: the session outlives the login
+  # that checked for HCB admin/auditor, so the answer is re-confirmed with HCB
+  # as it ages (see Hcb::StaffGate). Someone who no longer qualifies is signed
+  # out here, and the gate has already revoked their tokens.
+  def require_staff!
+    return if Hcb::StaffGate.allows?(current_user)
+
+    reset_session
+    clear_browser_storage
+    if controller_path.start_with?("api/")
+      render json: { error: Hcb::StaffGate::DENIED_MESSAGE }, status: :forbidden
+    else
+      render plain: Hcb::StaffGate::DENIED_MESSAGE, status: :forbidden
+    end
+  end
+
+  # The legacy pages keep an organization's whole transaction history in
+  # localStorage so a reload doesn't have to wait on HCB. That copy has to go
+  # when the person it was fetched for does -- otherwise the next person at the
+  # same browser can read it without logging in at all.
+  def clear_browser_storage
+    response.set_header("Clear-Site-Data", '"storage"')
   end
 
   def hcb_client

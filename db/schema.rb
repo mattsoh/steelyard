@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_08_20_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_29_000001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -113,6 +113,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_08_20_120000) do
     t.text "access_token"
     t.datetime "created_at", null: false
     t.string "email"
+    t.boolean "hcb_staff", default: false, null: false
+    t.datetime "hcb_staff_checked_at"
     t.string "hcb_user_id", null: false
     t.string "name"
     t.text "refresh_token"

@@ -32,15 +32,16 @@ class SessionsController < ApplicationController
 
     # Steelyard is for HCB staff only: admins and auditors (HCB's read-only
     # admins). Checked before anything is written, so someone turned away here
-    # leaves no user row and no stored HCB tokens behind -- and since API tokens
-    # and MCP connections are only ever minted from a logged-in session, this
-    # one gate covers those surfaces too.
+    # leaves no user row and no stored HCB tokens behind.
     #
-    # Both flags are HCB's own (`User#admin?`, `User#auditor?`) and have to be
-    # strictly `true`; a payload missing them is a no.
-    unless identity["admin"] == true || identity["auditor"] == true
+    # Login is no longer the only place this is asked -- Hcb::StaffGate
+    # re-confirms it on every authenticated surface as the answer ages -- but
+    # it is still the first, and the one that decides whether an account
+    # exists at all.
+    unless Hcb::StaffGate.staff?(identity)
       reset_session
-      return render plain: "Steelyard is only available to HCB admins and auditors.", status: :forbidden
+      clear_browser_storage
+      return render plain: Hcb::StaffGate::DENIED_MESSAGE, status: :forbidden
     end
 
     user = User.find_or_initialize_by(hcb_user_id: identity["id"])
@@ -49,7 +50,10 @@ class SessionsController < ApplicationController
       refresh_token: token.refresh_token,
       token_expires_at: Time.at(token.expires_at),
       email: identity["email"],
-      name: identity["name"]
+      name: identity["name"],
+      # HCB has just said so, above.
+      hcb_staff: true,
+      hcb_staff_checked_at: Time.current
     )
 
     # Fresh session id for the newly-authenticated session, so a session cookie
@@ -68,6 +72,7 @@ class SessionsController < ApplicationController
   def destroy
     current_user&.update(access_token: nil, refresh_token: nil, token_expires_at: nil)
     reset_session
+    clear_browser_storage
     redirect_to root_path
   end
 

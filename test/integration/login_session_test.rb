@@ -48,9 +48,10 @@ class LoginSessionTest < ActionDispatch::IntegrationTest
     assert_equal User.find_by!(hcb_user_id: "usr_4").id, session[:user_id]
   end
 
-  # Steelyard is for HCB admins and auditors only, and the login callback is the
-  # one place that's enforced -- so anyone else has to come out of it with
-  # nothing: no session, no user row, no HCB tokens on file.
+  # Steelyard is for HCB admins and auditors only, and the login callback is
+  # where that's first enforced (Hcb::StaffGate re-asks afterwards) -- so anyone
+  # else has to come out of it with nothing: no session, no user row, no HCB
+  # tokens on file.
   test "a non-admin is turned away without an account being created" do
     newcomer = User.new(hcb_user_id: "usr_2", name: "Sam", email: "sam@example.com")
 
