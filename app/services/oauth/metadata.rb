@@ -20,7 +20,7 @@ module Oauth
     def protected_resource
       {
         # Must match the MCP URL the user typed into the client, path included.
-        resource: Mcp::Endpoint.url(@base_url),
+        resource: "#{@base_url}/mcp",
         authorization_servers: [ @base_url ],
         scopes_supported: SCOPES,
         bearer_methods_supported: [ "header" ],
@@ -54,7 +54,7 @@ module Oauth
     # client has to guess at well-known paths, and if it guesses wrong the
     # connection just fails.
     def self.challenge_header(base_url)
-      resource_metadata = "#{base_url.to_s.chomp("/")}#{Mcp::Endpoint.resource_metadata_path}"
+      resource_metadata = "#{base_url.to_s.chomp("/")}/.well-known/oauth-protected-resource"
       %(Bearer resource_metadata="#{resource_metadata}", scope="#{DEFAULT_SCOPE}")
     end
   end

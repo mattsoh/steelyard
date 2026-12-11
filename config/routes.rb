@@ -20,25 +20,16 @@ Rails.application.routes.draw do
   # rather than a session: MCP for AI assistants, /api/v1 for everything else.
   # Distinct from the /organizations/:id/api routes below, which exist for this
   # app's own frontend and answer to its session cookie.
-  # The path is /mcp unless MCP_PATH_SECRET moves it under a secret prefix
-  # (see Mcp::Endpoint), in which case plain /mcp is not routed at all.
-  post Mcp::Endpoint.path, to: "mcp#handle"
-  match Mcp::Endpoint.path, to: "mcp#unsupported", via: [ :get, :delete ]
+  post "mcp", to: "mcp#handle"
+  match "mcp", to: "mcp#unsupported", via: [ :get, :delete ]
 
   # OAuth, so an MCP client that can't be handed a token by hand -- a Claude
   # custom connector -- can send each person through HCB login and consent
   # instead, and act as them afterwards. Discovery is served at both the bare
   # well-known path and the one suffixed with the MCP endpoint's path, because
   # clients probe for either.
-  #
-  # The protected-resource document names the MCP URL, so with a path secret it
-  # is served only under the secret prefix, where the endpoint's 401 points.
-  if Mcp::Endpoint.secret?
-    get Mcp::Endpoint.resource_metadata_path, to: "oauth/metadata#protected_resource"
-  else
-    get "/.well-known/oauth-protected-resource",     to: "oauth/metadata#protected_resource"
-    get "/.well-known/oauth-protected-resource/mcp", to: "oauth/metadata#protected_resource"
-  end
+  get "/.well-known/oauth-protected-resource",     to: "oauth/metadata#protected_resource"
+  get "/.well-known/oauth-protected-resource/mcp", to: "oauth/metadata#protected_resource"
   get "/.well-known/oauth-authorization-server",     to: "oauth/metadata#authorization_server"
   get "/.well-known/oauth-authorization-server/mcp", to: "oauth/metadata#authorization_server"
   get "/.well-known/openid-configuration",           to: "oauth/metadata#authorization_server"
