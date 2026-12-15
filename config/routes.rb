@@ -37,6 +37,28 @@ Rails.application.routes.draw do
   post "oauth/register",  to: "oauth/registrations#create"
   get  "oauth/authorize", to: "oauth/authorizations#new",    as: :oauth_authorize
   post "oauth/authorize", to: "oauth/authorizations#create"
+
+  # Repairs a link the hosting platform's password wall breaks. A visitor who
+  # hasn't passed the wall yet is sent to it and then back to where they were
+  # going -- but the wall hands the address back with the "?" that starts the
+  # query string turned into "&", so the whole query arrives as part of the
+  # path and matches nothing. For this URL that's the first thing every new
+  # person sees when they connect Claude: a 404 in place of the consent screen.
+  #
+  # Only ever a redirect to this app's own authorize page with the same
+  # parameters, read from the raw request so their encoding survives (the
+  # router's own copy of the segment is already unescaped).
+  #
+  # A catch-all narrowed by a constraint rather than a pattern, because the
+  # router doesn't treat "&" as a boundary: "oauth/authorize&*rest" is read as
+  # a literal, not a glob.
+  get "*mangled_path", format: false,
+    constraints: ->(request) { request.path.start_with?("/oauth/authorize&") },
+    # Temporary, so no browser remembers the repair past the request it was for.
+    to: redirect(status: 302) { |_params, request|
+      query = [ request.path.delete_prefix("/oauth/authorize&"), request.query_string.presence ].compact.join("&")
+      "/oauth/authorize?#{query}"
+    }
   post "oauth/token",     to: "oauth/tokens#create"
 
   get "/api", to: redirect("/api/v1")

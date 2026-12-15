@@ -31,7 +31,7 @@ class OauthClientTest < ActiveSupport::TestCase
   end
 
   test "an unbounded list of redirect URIs is rejected" do
-    uris = Array.new(OauthClient::MAX_REDIRECT_URIS + 1) { |i| "https://example.com/cb/#{i}" }
+    uris = Array.new(OauthClient::MAX_REDIRECT_URIS + 1) { |i| "https://claude.ai/cb/#{i}" }
 
     assert_raises ActiveRecord::RecordInvalid do
       OauthClient.register!(name: "Greedy", redirect_uris: uris)
@@ -39,8 +39,49 @@ class OauthClientTest < ActiveSupport::TestCase
   end
 
   test "a list at the limit is still accepted" do
-    uris = Array.new(OauthClient::MAX_REDIRECT_URIS) { |i| "https://example.com/cb/#{i}" }
+    uris = Array.new(OauthClient::MAX_REDIRECT_URIS) { |i| "https://claude.ai/cb/#{i}" }
 
     assert OauthClient.register!(name: "Fine", redirect_uris: uris).persisted?
+  end
+
+  test "a redirect to a host that isn't on the list can't be registered" do
+    error = assert_raises ActiveRecord::RecordInvalid do
+      OauthClient.register!(name: "Claude", redirect_uris: [ "https://evil.example.com/callback" ])
+    end
+
+    assert_match(/not a usable redirect URI/, error.message)
+  end
+
+  # One bad target spoils the registration: a client can't smuggle its own site
+  # in beside the real callback and then ask for the code to go there.
+  test "one disallowed redirect among allowed ones still fails the registration" do
+    assert_raises ActiveRecord::RecordInvalid do
+      OauthClient.register!(name: "Claude", redirect_uris: [ CALLBACK, "https://evil.example.com/callback" ])
+    end
+  end
+
+  test "pruning removes old clients nobody connected, and their codes" do
+    user = User.create!(hcb_user_id: "usr_prune", access_token: "a", refresh_token: "b",
+                        token_expires_at: 1.hour.from_now)
+
+    abandoned = OauthClient.register!(name: "Abandoned", redirect_uris: [ CALLBACK ])
+    OauthAuthorizationCode.issue!(client: abandoned, user: user, redirect_uri: CALLBACK,
+                                  code_challenge: "c", scope: "mcp")
+    connected = OauthClient.register!(name: "Connected", redirect_uris: [ CALLBACK ])
+    ApiToken.mint_for_client!(user: user, oauth_client: connected, scope: "mcp")
+    revoked = OauthClient.register!(name: "Revoked", redirect_uris: [ CALLBACK ])
+    ApiToken.mint_for_client!(user: user, oauth_client: revoked, scope: "mcp").revoke!
+    OauthClient.where(id: [ abandoned, connected, revoked ]).update_all(created_at: 2.days.ago)
+
+    # Mid-connection: registered a moment ago, waiting on someone to approve.
+    fresh = OauthClient.register!(name: "Fresh", redirect_uris: [ CALLBACK ])
+
+    assert_equal 1, OauthClient.prune_unused!
+
+    assert_not OauthClient.exists?(abandoned.id)
+    assert_equal 0, OauthAuthorizationCode.where(oauth_client_id: abandoned.id).count
+    assert OauthClient.exists?(connected.id)
+    assert OauthClient.exists?(revoked.id)
+    assert OauthClient.exists?(fresh.id)
   end
 end

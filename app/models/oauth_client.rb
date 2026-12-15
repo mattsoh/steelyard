@@ -20,6 +20,13 @@ class OauthClient < ApplicationRecord
   # short of an unbounded write through an unauthenticated endpoint.
   MAX_REDIRECT_URIS = 10
 
+  # How long a client nobody ever connected is kept. Registration is open and
+  # unauthenticated, so every call to it leaves a row; one that has produced no
+  # token after this long was abandoned before anyone approved it (or was never
+  # a real client at all). Claude registers afresh on each connection attempt,
+  # so nothing is lost by forgetting one.
+  UNUSED_TTL = 1.day
+
   validates :client_id, presence: true, uniqueness: true
   validates :name, presence: true, length: { maximum: MAX_NAME_LENGTH }
   validate :redirect_uris_are_usable
@@ -34,6 +41,25 @@ class OauthClient < ApplicationRecord
       redirect_uris: Array(redirect_uris).map(&:to_s),
       secret_digest: secret && ApiToken.digest(secret)
     )
+  end
+
+  # Deletes clients that never led to a connection, with the authorization
+  # codes they left behind. A client with any token on record -- live or
+  # revoked -- is kept: a live one needs it to refresh, and a revoked one is
+  # still the history of who was once connected. Returns how many went.
+  def self.prune_unused!(older_than: UNUSED_TTL)
+    stale = where.missing(:api_tokens).where(created_at: ...older_than.ago)
+    pruned = 0
+    loop do
+      ids = stale.limit(1000).pluck(:id)
+      break if ids.empty?
+
+      transaction do
+        OauthAuthorizationCode.where(oauth_client_id: ids).delete_all
+        pruned += where(id: ids).delete_all
+      end
+    end
+    pruned
   end
 
   def public_client? = secret_digest.blank?

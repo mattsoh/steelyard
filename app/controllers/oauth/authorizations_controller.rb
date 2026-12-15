@@ -61,8 +61,11 @@ module Oauth
       requested = params[:redirect_uri].presence
       # A client with exactly one registered URI may omit it; anything else has
       # to say which one it means, and it has to be one it registered.
-      return @client.redirect_uris.sole if requested.nil? && @client.redirect_uris.one?
+      requested ||= @client.redirect_uris.sole if @client.redirect_uris.one?
 
+      # Checked either way, including the lone registered URI: being on record
+      # isn't enough if it's somewhere codes may no longer be sent (see
+      # Oauth::RedirectUri.permitted?).
       requested if requested && @client.permits_redirect?(requested)
     end
 

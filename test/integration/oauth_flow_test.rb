@@ -104,6 +104,39 @@ class OauthFlowTest < ActionDispatch::IntegrationTest
     assert_response :bad_request
   end
 
+  # Open registration plus a self-chosen name would otherwise let any site
+  # present itself as "Claude" on the consent screen and collect the code.
+  test "registration refuses an https redirect to a host that isn't an allowed client's" do
+    register_client(redirect_uris: [ "https://evil.example.com/callback" ])
+    assert_response :bad_request
+    assert_equal "invalid_redirect_uri", body["error"]
+
+    register_client(redirect_uris: [ CLAUDE_CALLBACK, "https://evil.example.com/callback" ])
+    assert_response :bad_request
+  end
+
+  # A row written before the allowlist existed (or straight into the database)
+  # mustn't be a way around it -- whether the request names the target or
+  # leaves it to be inferred from the client's only registered one.
+  test "a client already on record with a disallowed redirect can't get a code sent there" do
+    client = OauthClient.new(client_id: SecureRandom.uuid, name: "Claude",
+                             redirect_uris: [ "https://evil.example.com/callback" ])
+    client.save!(validate: false)
+    sign_in!
+
+    get "/oauth/authorize", params: authorize_params(client.client_id, redirect_uri: "https://evil.example.com/callback")
+    assert_response :bad_request
+    assert_match(/registered to receive replies/, response.body)
+
+    get "/oauth/authorize", params: authorize_params(client.client_id).except(:redirect_uri)
+    assert_response :bad_request
+
+    post "/oauth/authorize",
+         params: authorize_params(client.client_id, redirect_uri: "https://evil.example.com/callback").merge(approve: "Approve")
+    assert_response :bad_request
+    assert_equal 0, OauthAuthorizationCode.count
+  end
+
   test "registration rejects a body that isn't a JSON object" do
     post "/oauth/register", params: "[]", headers: { "Content-Type" => "application/json" }
     assert_response :bad_request
@@ -174,6 +207,31 @@ class OauthFlowTest < ActionDispatch::IntegrationTest
     get "/oauth/authorize", params: authorize_params(client_id, redirect_uri: "https://evil.example.com/steal")
     assert_response :bad_request
     assert_match(/registered to receive replies/, response.body)
+  end
+
+  # What the hosting platform's password wall does to this URL on the way back
+  # from its own login: the "?" arrives as "&". See config/routes.rb.
+  test "an authorize link whose query string was folded into the path is put right" do
+    client_id = register_client["client_id"]
+    query = authorize_params(client_id).to_query
+
+    sign_in!
+
+    get "/oauth/authorize&#{query}"
+    assert_response :found
+    assert_redirected_to "http://www.example.com/oauth/authorize?#{query}"
+
+    follow_redirect!
+    assert_response :success
+    assert_match(/Connect Claude\?/, response.body)
+  end
+
+  test "only the authorize link is repaired, not any path with an ampersand in it" do
+    get "/oauth/authorizeX&client_id=abc"
+    assert_response :not_found
+
+    get "/oauth/token&grant_type=x"
+    assert_response :not_found
   end
 
   test "a request without PKCE is refused" do
