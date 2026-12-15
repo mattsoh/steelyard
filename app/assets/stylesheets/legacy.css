@@ -498,6 +498,32 @@ header#stats {
 }
 .backfill-error { flex: 1; color: var(--red); font-size: 12px; }
 
+/* Handing comments to HCB engineering: two numbered steps, there and back. */
+.handover-modal { max-width: 600px; }
+.handover-steps { margin: 0; padding: 0 0 0 20px; display: flex; flex-direction: column; gap: 18px; }
+.handover-steps li::marker { font-weight: 700; }
+.handover-step-title { font-size: 14px; font-weight: 600; }
+.handover-step-text { margin: 3px 0 9px; font-size: 12px; color: #656d76; line-height: 1.45; }
+.handover-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.handover-note { font-size: 12px; color: #656d76; }
+.handover-note.is-ok { color: var(--green); }
+.handover-note.is-bad { color: var(--red); }
+#handover-output {
+  width: 100%;
+  margin-bottom: 9px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  resize: vertical;
+  box-sizing: border-box;
+}
+#handover-output:focus-visible { outline: 2px solid var(--in-color); outline-offset: 1px; }
+.handover-paste { margin-top: 10px; font-size: 12px; color: #656d76; }
+.handover-paste summary { cursor: pointer; }
+.handover-paste textarea { margin: 8px 0; }
+.handover-problems { margin: 8px 0 0; padding-left: 18px; font-size: 12px; color: var(--red); }
+
 /* A count on a button, e.g. how many comments are on the list for HCB engineering. */
 .count-badge {
   display: inline-block;

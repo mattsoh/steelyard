@@ -21,6 +21,10 @@ module Api
         render json: operations.export_match_comments(params[:organization_id], all: params[:all])
       end
 
+      def uploaded
+        render json: operations.record_uploaded_match_comments(params[:organization_id], text: params[:text])
+      end
+
       def verify
         render json: operations.verify_match_comments(params[:organization_id])
       end

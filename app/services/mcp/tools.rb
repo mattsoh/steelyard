@@ -333,7 +333,9 @@ module Mcp
         title: "List comments for HCB engineering",
         description: "The comments that have to reach HCB by hand — a manual backfill, plus any HCB refused — as " \
                      "rows to give HCB engineering: the HCB code each goes on, its text, and the HCB user to post " \
-                     "it as. Each comment is handed out once: calling this marks what it returns as handed over, " \
+                     "it as. `csv` is that list as a file, and `script` is the fixed Ruby script that reads it on " \
+                     "HCB's production Rails console: hand both over unchanged (save `csv` as a .csv file), and give " \
+                     "the contents of the results file the script saves to record_uploaded_match_comments. Each comment is handed out once: calling this marks what it returns as handed over, " \
                      "so the next call returns only newer ones, and check_match_comments starts looking for " \
                      "them on HCB. Pass all=true to get everything still outstanding again, for a list that got " \
                      "lost. Don't call it just to look — get_match_comments has the counts. Requires the member " \
@@ -348,6 +350,28 @@ module Mcp
           additionalProperties: false
         },
         handler: ->(ops, args) { ops.export_match_comments(args["organization_id"], all: args["all"]) }
+      ),
+
+      Tool.new(
+        name: "record_uploaded_match_comments",
+        effect: :write,
+        title: "Record uploaded comments",
+        description: "Record that comments from the engineering list are now on HCB, from the results file the " \
+                     "export_match_comments script saved when HCB engineering ran it (a small CSV, one row per " \
+                     "comment). Pass that file's contents as they are; only the rows the script wrote are read. Each " \
+                     "comment it names is marked posted with a link to it. Answers with how many were newly " \
+                     "recorded, how many already were, and anything the script reported it couldn't add. Requires " \
+                     "the member or manager role.",
+        input_schema: {
+          type: "object",
+          properties: {
+            organization_id: ORGANIZATION_ID,
+            text: { type: "string", description: "The contents of the results file the script saved, as they are." }
+          },
+          required: [ "organization_id", "text" ],
+          additionalProperties: false
+        },
+        handler: ->(ops, args) { ops.record_uploaded_match_comments(args["organization_id"], text: args["text"]) }
       ),
 
       Tool.new(

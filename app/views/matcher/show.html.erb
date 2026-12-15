@@ -300,14 +300,14 @@
         <button type="button" class="choice-card" id="backfill-choose-manual">
           <span class="choice-icon" aria-hidden="true">📋</span>
           <span class="choice-body">
-            <span class="choice-title">Download a list for HCB engineering <span class="choice-tag">Recommended</span></span>
-            <span class="choice-text">A CSV of each comment, the HCB code it goes on and who to post it as, for HCB engineering to upload in bulk. Every “Check for new” then looks on HCB for them and marks them done as they appear.</span>
+            <span class="choice-title">Hand them to HCB engineering <span class="choice-tag" id="backfill-tag-manual">Recommended</span></span>
+            <span class="choice-text">Nothing is posted from here. You download a CSV of the comments for someone with HCB console access, who adds them all at once with a script; upload the results file it saves and they're marked done.</span>
           </span>
         </button>
         <button type="button" class="choice-card" id="backfill-choose-post">
           <span class="choice-icon" aria-hidden="true">⚡</span>
           <span class="choice-body">
-            <span class="choice-title" id="backfill-post-title">Post them all now</span>
+            <span class="choice-title"><span id="backfill-post-title">Post them all now</span> <span class="choice-tag" id="backfill-tag-post">Recommended</span></span>
             <span class="choice-text">Posted through HCB's API as you, one comment at a time in the background. Slower on HCB's shared rate limit, but nothing for anyone else to do.</span>
           </span>
         </button>
@@ -316,6 +316,61 @@
         <span class="backfill-error" id="backfill-modal-error"></span>
         <button type="button" class="secondary" id="backfill-modal-later">Not now</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<%# Handing comments to HCB engineering, there and back: the CSV of what to
+    add, the one script that reads it on HCB's console, and a place for the
+    results file that script saves. All in one place because it's one errand, usually minutes
+    apart. See MatchComments::Export, ::ConsoleScript and ::RecordUploads. %>
+<div id="handover-modal-overlay" class="modal-overlay hidden">
+  <div class="modal-box handover-modal" role="dialog" aria-labelledby="handover-modal-title">
+    <div class="modal-header">
+      <h3 id="handover-modal-title">Comments for HCB engineering</h3>
+      <button type="button" id="handover-modal-close" class="modal-close" aria-label="Close">×</button>
+    </div>
+    <div class="modal-body">
+      <p class="backfill-lede" id="handover-lede"></p>
+      <ol class="handover-steps">
+        <li>
+          <div class="handover-step-title">Send them the CSV</div>
+          <div class="handover-step-text">One row per comment: the HCB code it goes on, the comment, and who to post it as.</div>
+          <div class="handover-actions">
+            <button type="button" id="handover-download-csv">↓ Download CSV</button>
+            <span class="handover-note" id="handover-csv-note" role="status"></span>
+          </div>
+        </li>
+        <li>
+          <div class="handover-step-title">They run it on HCB's console</div>
+          <div class="handover-step-text">With this script, which is the same every time: they paste it into a production Rails console, then paste the CSV when it asks (or point it at the file). It adds each comment as the right person, skips any already there, and saves a results file to send back.</div>
+          <div class="handover-actions">
+            <button type="button" class="secondary" id="handover-copy">Copy console script</button>
+            <button type="button" class="secondary" id="handover-download-script">↓ Script file</button>
+            <span class="handover-note" id="handover-copy-note" role="status"></span>
+          </div>
+        </li>
+        <li>
+          <div class="handover-step-title">Upload the results file they send back</div>
+          <div class="handover-step-text">A small CSV the script saves: one row per comment, with the HCB comment it became. Each one is marked as posted here, with its link.</div>
+          <div class="handover-actions">
+            <button type="button" id="handover-upload">↑ Upload results file</button>
+            <input type="file" id="handover-file" accept=".csv,.txt,text/csv,text/plain" hidden>
+            <span class="handover-note" id="handover-result" role="status"></span>
+          </div>
+          <details class="handover-paste">
+            <summary>Or paste its contents</summary>
+            <textarea id="handover-output" rows="5" spellcheck="false" aria-label="Contents of the results file" placeholder="&quot;Steelyard comment ID&quot;,&quot;Transaction ID&quot;,&quot;HCB comment ID&quot;,&quot;Result&quot;,&quot;Detail&quot;&#10;&quot;12&quot;,&quot;txn_AbCdEf&quot;,&quot;cmt_GhIjKl&quot;,&quot;created&quot;,&quot;&quot;"></textarea>
+            <div class="handover-actions">
+              <button type="button" class="secondary" id="handover-record" disabled>Mark as posted</button>
+            </div>
+          </details>
+        </li>
+      </ol>
+      <%# The script itself, for the two buttons above to copy or save. It
+          doesn't change from one list to the next, so it rides along with the
+          page rather than being fetched. %>
+      <textarea id="handover-script" hidden readonly><%= MatchComments::ConsoleScript.source %></textarea>
     </div>
   </div>
 </div>

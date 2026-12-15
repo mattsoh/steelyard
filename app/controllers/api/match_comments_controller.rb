@@ -8,7 +8,7 @@ class Api::MatchCommentsController < ApplicationController
   # Turning it on, or backfilling, makes Steelyard write to HCB on everyone's
   # behalf, so it's a manager's call -- same bar as moving the cutoff.
   before_action :require_manager_role!, only: [ :update, :backfill ]
-  before_action :require_matcher_role!, only: [ :export ]
+  before_action :require_matcher_role!, only: [ :export, :uploaded ]
   # Turning it on starts a backfill, and a backfill counts and describes
   # transactions from the organization's synced history -- mid-sync that
   # history is partial. The matcher locks its switch until the sync lands;
@@ -65,7 +65,14 @@ class Api::MatchCommentsController < ApplicationController
       all: ActiveModel::Type::Boolean.new.cast(params[:all])
     ).call
 
-    render json: { comments: rows, **status_json }
+    render json: { comments: rows, csv: (MatchComments::Export.csv(rows) if rows.any?), **status_json }
+  end
+
+  # The results file MatchComments::ConsoleScript saved on HCB, as text: marks each comment
+  # it names as posted. See MatchComments::RecordUploads.
+  def uploaded
+    result = MatchComments::RecordUploads.new(organization_id: organization_id, text: params[:text]).call
+    render json: { **result.to_h, **status_json }
   end
 
   # Looks on HCB for comments from the list that have since been uploaded. The

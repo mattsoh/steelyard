@@ -357,10 +357,18 @@ class McpTest < ActionDispatch::IntegrationTest
 
       exported = tool_payload(call_tool("export_match_comments", { "organization_id" => "org_1" }))
       assert_equal 2, exported["comments"].size
+      assert_includes exported["script"], "HcbCode.find_by_public_id"
+      assert_includes exported["csv"], "Steelyard comment ID"
+
+      first = exported["comments"].first
+      recorded = tool_payload(call_tool("record_uploaded_match_comments", {
+        "organization_id" => "org_1", "text" => %("#{first["id"]}","#{first["transaction_id"]}","cmt_fromscript","created","")
+      }))
+      assert_equal 1, recorded["recorded"]
 
       checked = tool_payload(call_tool("check_match_comments", { "organization_id" => "org_1" }))
       assert_equal 0, checked["found"]
-      assert_equal 2, checked["awaiting_upload"]
+      assert_equal 1, checked["awaiting_upload"]
     end
   end
 

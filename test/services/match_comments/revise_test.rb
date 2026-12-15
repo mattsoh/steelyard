@@ -32,7 +32,7 @@ class MatchComments::ReviseTest < ActiveSupport::TestCase
 
   # As though SyncMatchCommentsJob had already posted them.
   def posted!
-    @match.match_comments.each_with_index do |c, i|
+    @match.match_comments.order(:id).each_with_index do |c, i|
       c.update!(status: :posted, hcb_comment_id: "cmt_#{i}", hcb_comment_url: "https://hcb.hackclub.com/hcb/x#comment-#{i}", posted_at: Time.current)
     end
   end

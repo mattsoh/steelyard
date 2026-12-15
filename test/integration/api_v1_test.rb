@@ -500,10 +500,26 @@ class ApiV1Test < ActionDispatch::IntegrationTest
       assert_equal 0, body["awaiting_export"]
       assert_equal 2, body["awaiting_upload"]
 
+      assert_includes body["script"], "HcbCode.find_by_public_id"
+      assert_equal %w[txn_in txn_out], body["csv"].scan(/"(txn_\w+)","https/).flatten
+      first = MatchComment.find_by!(match_id: match_id, hcb_transaction_id: "txn_out")
+
       post "/api/v1/organizations/org_1/match_comments/export", headers: auth_headers, as: :json
       assert_empty body["comments"], "each comment is handed out once"
+      assert_nil body["script"]
+
+      # HCB engineering runs the script and sends back the results file.
+      post "/api/v1/organizations/org_1/match_comments/uploaded",
+           params: { text: %("#{first.id}","txn_out","cmt_fromscript","created","") }, headers: auth_headers, as: :json
+      assert_response :success
+      assert_equal 1, body["recorded"]
+      assert_equal 1, body["awaiting_upload"]
+      assert_equal "cmt_fromscript", first.reload.hcb_comment_id
+
+      post "/api/v1/organizations/org_1/match_comments/uploaded", params: { text: "" }, headers: auth_headers, as: :json
+      assert_response :bad_request
       post "/api/v1/organizations/org_1/match_comments/export", params: { all: true }, headers: auth_headers, as: :json
-      assert_equal 2, body["comments"].size
+      assert_equal 1, body["comments"].size, "everything still outstanding, which is no longer the one just recorded"
 
       # HCB engineering uploads one of them.
       uploaded = MatchComment.find_by!(match_id: match_id, hcb_transaction_id: "txn_in").content
@@ -512,8 +528,8 @@ class ApiV1Test < ActionDispatch::IntegrationTest
       post "/api/v1/organizations/org_1/match_comments/verify", headers: auth_headers, as: :json
       assert_response :success
       assert_equal 1, body["found"]
-      assert_equal 1, body["awaiting_upload"]
-      assert_equal 1, body["posted"]
+      assert_equal 0, body["awaiting_upload"]
+      assert_equal 2, body["posted"]
     end
   end
 

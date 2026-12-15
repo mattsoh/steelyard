@@ -290,7 +290,19 @@ module PublicApi
         organization_id: org.organization_id, ledger: org.ledger, all: all.nil? ? false : boolean(all, "all")
       ).call
 
-      { comments: rows, **comments_json(org) }
+      handover = rows.any? ? { csv: MatchComments::Export.csv(rows), script: MatchComments::ConsoleScript.source } : { csv: nil, script: nil }
+      { comments: rows, **handover, **comments_json(org) }
+    end
+
+    # The other half of that export: the results file the script saved on HCB,
+    # handed back so each comment it added is marked posted. See
+    # MatchComments::RecordUploads.
+    def record_uploaded_match_comments(organization_id, text:)
+      org = scope_for(organization_id, needs: :matcher, ledger: false)
+      raise Error.new("text is required: the contents of the results file the script saved.", status: :bad_request) if text.blank?
+
+      result = MatchComments::RecordUploads.new(organization_id: org.organization_id, text: text).call
+      { **result.to_h, **comments_json(org) }
     end
 
     # Looks on HCB for comments from that list that have since been uploaded.
