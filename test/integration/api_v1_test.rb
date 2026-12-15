@@ -1,6 +1,8 @@
 require "test_helper"
 
 class ApiV1Test < ActionDispatch::IntegrationTest
+  include ActiveJob::TestHelper
+
   def setup
     @user = User.create!(hcb_user_id: "usr_1", name: "Matt", email: "matt@example.com",
                          access_token: "a", refresh_token: "b", token_expires_at: 1.hour.from_now)
@@ -343,5 +345,186 @@ class ApiV1Test < ActionDispatch::IntegrationTest
     end
     assert_response :bad_request
     assert_match(/list of transaction ids/, body["error"])
+  end
+
+  # ---- an organization nobody has set anything up for ----
+
+  def with_memory_cache
+    original = Rails.cache
+    Rails.cache = ActiveSupport::Cache::MemoryStore.new
+    yield
+  ensure
+    Rails.cache = original
+  end
+
+  # No cutoff chosen, no settings row, nothing synced, never opened in the
+  # browser: the first call loads the history itself and everything works.
+  test "an organization nobody has opened can be read and matched with no setup" do
+    OrganizationSetting.delete_all
+    @client = FakeHcbClient.new(transactions: [
+      { "id" => "txn_out", "date" => "2026-01-02", "memo" => "Grant to Bar", "amount_cents" => -6_000 },
+      { "id" => "txn_in", "date" => "2026-01-01", "memo" => "Donation from Foo", "amount_cents" => 10_000 }
+    ])
+
+    with_memory_cache do
+      with_hcb("member") do
+        get "/api/v1/organizations/org_1", headers: auth_headers
+        assert_response :success
+        assert_equal 1, body["unmatched"]["incoming_count"]
+        assert_equal 1, body["unmatched"]["outgoing_count"]
+
+        get "/api/v1/organizations/org_1/matches", headers: auth_headers
+        assert_response :success
+        assert_equal 0, body["total"]
+
+        post "/api/v1/organizations/org_1/matches",
+             params: { incoming_ids: [ "txn_in" ], outgoing_ids: [ "txn_out" ] }, headers: auth_headers, as: :json
+        assert_response :created
+        assert_equal 40.0, body["discrepancy"]
+
+        get "/api/v1/organizations/org_1/matches", headers: auth_headers
+        assert_equal 1, body["total"]
+      end
+    end
+    assert_nil OrganizationSetting.find_by(hcb_organization_id: "org_1"), "nothing had to be set up along the way"
+  end
+
+  # While the history is being loaded there's nothing to read, and answering
+  # anyway would describe a real organization as an empty one.
+  test "a call made while the history is still loading is told to wait, not shown an empty organization" do
+    with_memory_cache do
+      with_hcb("member") do
+        Hcb::OrganizationTransactions.new(@client, "org_1").start_task!(kind: :cold, requested_by: "someone else")
+
+        get "/api/v1/organizations/org_1", headers: auth_headers
+        assert_response :service_unavailable
+        assert_equal "5", response.headers["Retry-After"]
+        assert_match(/still being loaded from HCB/, body["error"])
+
+        post "/api/v1/organizations/org_1/matches", params: { incoming_ids: [ "txn_in" ] }, headers: auth_headers, as: :json
+        assert_response :service_unavailable
+        assert_equal 0, Match.count
+      end
+    end
+  end
+
+  test "a match can be hidden and put back without touching what it pairs" do
+    with_hcb("member") do
+      post "/api/v1/organizations/org_1/matches",
+           params: { incoming_ids: [ "txn_in" ], outgoing_ids: [ "txn_out" ] }, headers: auth_headers, as: :json
+      id = body["id"]
+
+      patch "/api/v1/organizations/org_1/matches/#{id}", params: { hidden: true }, headers: auth_headers, as: :json
+      assert_response :success
+      assert_equal true, body["hidden"]
+      assert_equal [ "txn_in" ], body["incoming_ids"]
+
+      patch "/api/v1/organizations/org_1/matches/#{id}", params: { hidden: false }, headers: auth_headers, as: :json
+      assert_equal false, body["hidden"]
+
+      patch "/api/v1/organizations/org_1/matches/#{id}", params: { hidden: "sure" }, headers: auth_headers, as: :json
+      assert_response :bad_request
+    end
+  end
+
+  # ---- HCB admin comments ----
+
+  test "anyone in the organization can read where commenting stands" do
+    with_hcb("reader") { get "/api/v1/organizations/org_1/match_comments", headers: auth_headers }
+
+    assert_response :success
+    assert_equal false, body["enabled"]
+    assert_equal false, body["can_change"]
+    assert_equal 0, body["backfill"]["matches"]
+    assert_equal "org_1", body["organization"]["id"]
+  end
+
+  test "only a manager can turn commenting on" do
+    with_hcb("member") do
+      patch "/api/v1/organizations/org_1/match_comments", params: { enabled: true }, headers: auth_headers, as: :json
+    end
+    assert_response :forbidden
+    assert_not MatchComments.enabled?("org_1")
+
+    with_hcb("manager") do
+      patch "/api/v1/organizations/org_1/match_comments", params: { enabled: "yes" }, headers: auth_headers, as: :json
+      assert_response :bad_request
+
+      patch "/api/v1/organizations/org_1/match_comments", params: { enabled: true }, headers: auth_headers, as: :json
+      assert_response :success
+      assert_equal true, body["enabled"]
+      assert_equal true, body["can_change"]
+    end
+    assert MatchComments.enabled?("org_1")
+  end
+
+  test "with commenting on, a match made through the API queues its HCB comments" do
+    OrganizationSetting.find_by!(hcb_organization_id: "org_1").update!(match_comments_enabled: true)
+
+    with_hcb("member") do
+      assert_enqueued_with(job: SyncMatchCommentsJob) do
+        post "/api/v1/organizations/org_1/matches",
+             params: { incoming_ids: [ "txn_in" ], outgoing_ids: [ "txn_out" ] }, headers: auth_headers, as: :json
+      end
+      assert_response :created
+
+      get "/api/v1/organizations/org_1/matches/#{body["id"]}", headers: auth_headers
+      assert_equal %w[txn_in txn_out], body["comments"].map { |c| c["transaction_id"] }
+
+      get "/api/v1/organizations/org_1/match_comments", headers: auth_headers
+      assert_equal 2, body["queued"]
+    end
+  end
+
+  test "a backfill can be handed to HCB engineering, exported once, and checked for on HCB" do
+    with_hcb("manager") do
+      post "/api/v1/organizations/org_1/matches",
+           params: { incoming_ids: [ "txn_in" ], outgoing_ids: [ "txn_out" ] }, headers: auth_headers, as: :json
+      match_id = body["id"]
+
+      post "/api/v1/organizations/org_1/match_comments/backfill", params: { mode: "manual" }, headers: auth_headers, as: :json
+      assert_response :unprocessable_entity, "nothing to backfill onto until commenting is on"
+
+      patch "/api/v1/organizations/org_1/match_comments", params: { enabled: true }, headers: auth_headers, as: :json
+      assert_equal({ "matches" => 1, "comments" => 2, "limit" => MatchComments::BACKFILL_LIMIT }, body["backfill"])
+
+      post "/api/v1/organizations/org_1/match_comments/backfill", params: { mode: "manual" }, headers: auth_headers, as: :json
+      assert_response :success
+      assert_equal({ "matches" => 1, "comments" => 2 }, body["backfilled"])
+      assert_equal 2, body["awaiting_export"]
+
+      post "/api/v1/organizations/org_1/match_comments/export", headers: auth_headers, as: :json
+      assert_response :success
+      assert_equal %w[txn_in txn_out], body["comments"].map { |c| c["transaction_id"] }
+      assert_includes body["comments"].first["content"], "Donation from Foo"
+      assert_equal 0, body["awaiting_export"]
+      assert_equal 2, body["awaiting_upload"]
+
+      post "/api/v1/organizations/org_1/match_comments/export", headers: auth_headers, as: :json
+      assert_empty body["comments"], "each comment is handed out once"
+      post "/api/v1/organizations/org_1/match_comments/export", params: { all: true }, headers: auth_headers, as: :json
+      assert_equal 2, body["comments"].size
+
+      # HCB engineering uploads one of them.
+      uploaded = MatchComment.find_by!(match_id: match_id, hcb_transaction_id: "txn_in").content
+      @client.instance_variable_get(:@comments)["txn_in"] = [ { "id" => "cmt_up", "content" => uploaded } ]
+
+      post "/api/v1/organizations/org_1/match_comments/verify", headers: auth_headers, as: :json
+      assert_response :success
+      assert_equal 1, body["found"]
+      assert_equal 1, body["awaiting_upload"]
+      assert_equal 1, body["posted"]
+    end
+  end
+
+  test "a reader cannot export the list or start a backfill" do
+    OrganizationSetting.find_by!(hcb_organization_id: "org_1").update!(match_comments_enabled: true)
+
+    with_hcb("reader") do
+      post "/api/v1/organizations/org_1/match_comments/export", headers: auth_headers, as: :json
+      assert_response :forbidden
+      post "/api/v1/organizations/org_1/match_comments/backfill", params: { mode: "post" }, headers: auth_headers, as: :json
+      assert_response :forbidden
+    end
   end
 end

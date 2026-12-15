@@ -494,6 +494,11 @@ module Hcb
       claim.present? && !stale_task?(claim)
     end
 
+    # Nothing cached, and a task is building it: #all answers [] here rather
+    # than walk the same history twice. The claim is the cheap read, so it goes
+    # first.
+    def loading? = drain_running? && cached_result.nil?
+
     # Deliberately reload-only. Every read path treats this as "there is no data
     # to serve, wait"; a cold task is the opposite case (nothing has been
     # purged, and whatever is cached is still correct), so answering true for

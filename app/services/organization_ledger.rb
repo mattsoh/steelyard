@@ -92,6 +92,16 @@ class OrganizationLedger
   # organization at exactly the moment it is being filled.
   def draining? = @hcb_transactions.drain_running?
 
+  # There is nothing to answer from at all, because the walk that would
+  # provide it is running right now (a first load, or a full reload). Narrower
+  # than #draining?, which is also true while a routine refresh runs over
+  # history that's already here and still correct. For callers that can't show
+  # a progress bar and would otherwise report an empty organization.
+  def loading? = @hcb_transactions.loading?
+
+  # How far that walk has got; see Hcb::DrainProgress#read.
+  def load_progress = @hcb_transactions.progress.read
+
   # Oldest-first. Declined transactions are excluded entirely -- they never
   # moved money, so they'd corrupt the running balance and can't be matched.
   def transactions

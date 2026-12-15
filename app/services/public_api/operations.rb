@@ -190,7 +190,11 @@ module PublicApi
     # is left as it stands rather than emptied, so a caller correcting a note
     # doesn't have to re-state which transactions the match pairs. Passing a
     # side rewrites that side; the other keeps its legs either way.
-    def update_match(organization_id, match_id, incoming_ids: nil, outgoing_ids: nil, note: nil)
+    #
+    # `hidden` takes a match out of the matcher's lists (or puts it back)
+    # without changing anything it pairs -- for a discrepancy that's understood
+    # and isn't money anyone has to find.
+    def update_match(organization_id, match_id, incoming_ids: nil, outgoing_ids: nil, note: nil, hidden: nil)
       org = scope_for(organization_id, needs: :matcher)
       match = Match.active.for_organization(org.organization_id).find_by(id: match_id)
       incoming = incoming_ids.nil? ? nil : id_list(incoming_ids, "incoming_ids")
@@ -212,6 +216,7 @@ module PublicApi
         incoming_ids: incoming,
         outgoing_ids: outgoing,
         note: note,
+        hidden: hidden.nil? ? nil : boolean(hidden, "hidden"),
         transactions_by_id: by_id,
         ledger: org.ledger
       ).call
@@ -225,7 +230,7 @@ module PublicApi
     end
 
     def undo_match(organization_id, match_id)
-      org = scope_for(organization_id, needs: :matcher)
+      org = scope_for(organization_id, needs: :matcher, ledger: false)
       match = Match.active.for_organization(org.organization_id).find_by(id: match_id)
       result = Matches::Undo.new(match: match, user: @user).call
       raise Error.new(result.error, status: result.status) unless result.success?
@@ -233,9 +238,76 @@ module PublicApi
       { undone: true, match_id: match.id, organization: organization_json(org) }
     end
 
+    # ---- HCB admin comments (see MatchComments) ----
+
+    # Whether confirming a match here also comments on HCB, and where the
+    # comments already asked for have got to.
+    def match_comments(organization_id)
+      comments_json(scope_for(organization_id, ledger: false))
+    end
+
+    # A manager's call, like the switch in the matcher: from then on every
+    # match anyone confirms in the organization writes to HCB. Turning it on
+    # backfills nothing by itself -- that's #backfill_match_comments, asked for
+    # separately so a caller sees what it would cover first.
+    def set_match_comments(organization_id, enabled:)
+      enabled = boolean(enabled, "enabled")
+      org = scope_for(organization_id, needs: :manager, ledger: enabled)
+      refuse_while_syncing!(org) if enabled
+
+      setting = OrganizationSetting.find_or_initialize_by(hcb_organization_id: org.organization_id)
+      setting.match_comments_enabled = enabled
+      setting.updated_by = @user
+      setting.save!
+
+      comments_json(org)
+    rescue ActiveRecord::RecordNotUnique
+      raise Error.new("Someone else just changed this setting. Try again.", status: :conflict)
+    end
+
+    # Comments for the matches made before commenting was on. See
+    # MatchComments::Backfill for what the two modes mean and when `confirm` is
+    # needed.
+    def backfill_match_comments(organization_id, mode:, confirm: false)
+      org = scope_for(organization_id, needs: :manager)
+      refuse_while_syncing!(org)
+
+      result = MatchComments::Backfill.new(
+        organization_id: org.organization_id, user: @user, ledger: org.ledger,
+        mode: mode, confirm: confirm.nil? ? false : boolean(confirm, "confirm")
+      ).call
+      raise Error.new(result.error, status: result.status) unless result.success?
+
+      { backfilled: { matches: result.matches, comments: result.comments }, **comments_json(org) }
+    end
+
+    # The list for HCB engineering. Not a read -- each comment is stamped as
+    # handed over, which is what starts the check for it on HCB -- so it needs
+    # the same role as anything else that changes a match's record.
+    def export_match_comments(organization_id, all: false)
+      org = scope_for(organization_id, needs: :matcher)
+      rows = MatchComments::Export.new(
+        organization_id: org.organization_id, ledger: org.ledger, all: all.nil? ? false : boolean(all, "all")
+      ).call
+
+      { comments: rows, **comments_json(org) }
+    end
+
+    # Looks on HCB for comments from that list that have since been uploaded.
+    # Reads HCB and marks rows here as found, nothing more, so any role can.
+    def verify_match_comments(organization_id)
+      org = scope_for(organization_id, ledger: false)
+      result = MatchComments::Verify.new(client: @client, organization_id: org.organization_id).call
+
+      { checked: result.checked, found: result.found, **comments_json(org) }
+    end
+
     private
 
-    def scope_for(organization_id, needs: :reader)
+    # `ledger: false` is for the few operations that never read the
+    # organization's transactions, which is what lets them answer while a load
+    # is still running.
+    def scope_for(organization_id, needs: :reader, ledger: true)
       raise Error.new("organization_id is required.", status: :bad_request) if organization_id.blank?
 
       membership = Hcb::OrganizationMembers.role_for(
@@ -250,13 +322,64 @@ module PublicApi
       if needs == :matcher && !MATCHER_ROLES.include?(membership.role)
         raise Error.new("Only members and managers can change matches; this token's owner is a #{membership.role}.", status: :forbidden)
       end
+      if needs == :manager && membership.role != "manager"
+        raise Error.new("Only managers can change how an organization comments on HCB; this token's owner is a #{membership.role}.", status: :forbidden)
+      end
 
-      Scope.new(
+      org = Scope.new(
         organization_id: membership.organization_id,
         organization_slug: membership.organization_slug,
         role: membership.role,
         ledger: OrganizationLedger.new(@client, membership.organization_id)
       )
+      refuse_while_loading!(org) if ledger
+      org
+    end
+
+    # An organization nobody has opened before needs nothing set up: the first
+    # call that reads it loads its history from HCB on the spot (see
+    # Hcb::OrganizationTransactions#all). But while a load is already running
+    # -- that first one, seen from a second call, or a full reload someone
+    # asked for -- there is nothing to read, and every figure here would come
+    # back as though the organization were empty: no transactions, a zero
+    # balance, "not a valid transaction" for an id that is perfectly real.
+    # Said plainly instead, so the caller waits rather than believing it.
+    def refuse_while_loading!(org)
+      return unless org.ledger.loading?
+
+      progress = org.ledger.load_progress || {}
+      done, total = progress[:transactions_done].to_i, progress[:total_count].to_i
+      so_far = if total.positive? then " (#{done} of #{total} so far)"
+      elsif done.positive? then " (#{done} so far)"
+      else ""
+      end
+      raise Error.new(
+        "This organization's transactions are still being loaded from HCB#{so_far}. Nothing can be read or matched until that finishes — try again in a few seconds.",
+        status: :service_unavailable
+      )
+    end
+
+    # The same rule the matcher applies to its switch: turning commenting on,
+    # or backfilling, describes transactions from the organization's synced
+    # history, and mid-sync that history is partial.
+    def refuse_while_syncing!(org)
+      return unless org.ledger.draining?
+
+      raise Error.new("This organization's transactions are still syncing from HCB. Try again once they've finished.", status: :conflict)
+    end
+
+    def comments_json(org)
+      { organization: organization_json(org), **MatchComments.status(org.organization_id), can_change: org.role == "manager" }
+    end
+
+    # Said out loud for the same reason as #id_list: "yes" read as true is a
+    # guess, and these are switches that write to HCB.
+    def boolean(value, field)
+      return value if value == true || value == false
+      return true if value.to_s == "true"
+      return false if value.to_s == "false"
+
+      raise Error.new("#{field} must be true or false.", status: :bad_request)
     end
 
     # Said out loud rather than coerced: a caller that sent a bare string where

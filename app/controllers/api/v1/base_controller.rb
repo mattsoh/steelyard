@@ -9,6 +9,9 @@ module Api
       include TokenAuthenticated
 
       rescue_from PublicApi::Error do |error|
+        # A load in progress (see PublicApi::Operations#refuse_while_loading!):
+        # the one failure that fixes itself, so say when to come back.
+        response.set_header("Retry-After", "5") if error.status == :service_unavailable
         render json: { error: error.message }, status: error.status
       end
 

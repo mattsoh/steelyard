@@ -299,4 +299,78 @@ class McpTest < ActionDispatch::IntegrationTest
       assert_equal(-25.0, summary["balance"])
     end
   end
+
+  # What a client goes by to decide which tools it can run without asking.
+  test "every tool says whether it only reads" do
+    tools = rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" })["result"]["tools"].index_by { |t| t["name"] }
+
+    tools.each_value { |tool| assert_includes [ true, false ], tool["annotations"]["readOnlyHint"], tool["name"] }
+    assert_equal true, tools["list_matches"]["annotations"]["readOnlyHint"]
+    assert_equal true, tools["get_match_comments"]["annotations"]["readOnlyHint"]
+    assert_equal false, tools["create_match"]["annotations"]["readOnlyHint"]
+    assert_equal false, tools["create_match"]["annotations"]["destructiveHint"]
+    assert_equal true, tools["undo_match"]["annotations"]["destructiveHint"]
+    assert_equal false, tools["set_match_comments"]["annotations"]["readOnlyHint"]
+  end
+
+  test "the tools that can write to HCB say so" do
+    tools = rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" })["result"]["tools"].index_by { |t| t["name"] }
+
+    %w[create_match update_match undo_match].each do |name|
+      assert_match(/comment/i, tools[name]["description"], "#{name} doesn't mention HCB comments")
+    end
+  end
+
+  test "a tool called while the history is still loading says to wait" do
+    original = Rails.cache
+    Rails.cache = ActiveSupport::Cache::MemoryStore.new
+    with_hcb("member") do
+      Hcb::OrganizationTransactions.new(@client, "org_1").start_task!(kind: :cold, requested_by: "someone else")
+
+      reply = call_tool("list_transactions", { "organization_id" => "org_1" })
+      assert_equal true, reply["result"]["isError"]
+      assert_match(/still being loaded from HCB/, tool_payload(reply)["error"])
+    end
+  ensure
+    Rails.cache = original
+  end
+
+  test "commenting is read, switched and backfilled through tools, with the manager role" do
+    with_hcb("member") do
+      status = tool_payload(call_tool("get_match_comments", { "organization_id" => "org_1" }))
+      assert_equal false, status["enabled"]
+
+      refused = call_tool("set_match_comments", { "organization_id" => "org_1", "enabled" => true })
+      assert_equal true, refused["result"]["isError"]
+      assert_match(/Only managers/, tool_payload(refused)["error"])
+
+      tool_payload(call_tool("create_match", { "organization_id" => "org_1", "incoming_ids" => [ "txn_in" ], "outgoing_ids" => [ "txn_out" ] }))
+    end
+
+    with_hcb("manager") do
+      on = tool_payload(call_tool("set_match_comments", { "organization_id" => "org_1", "enabled" => true }))
+      assert_equal true, on["enabled"]
+      assert_equal 1, on["backfill"]["matches"]
+
+      backfilled = tool_payload(call_tool("backfill_match_comments", { "organization_id" => "org_1", "mode" => "manual" }))
+      assert_equal 2, backfilled["backfilled"]["comments"]
+
+      exported = tool_payload(call_tool("export_match_comments", { "organization_id" => "org_1" }))
+      assert_equal 2, exported["comments"].size
+
+      checked = tool_payload(call_tool("check_match_comments", { "organization_id" => "org_1" }))
+      assert_equal 0, checked["found"]
+      assert_equal 2, checked["awaiting_upload"]
+    end
+  end
+
+  test "update_match can hide a match" do
+    with_hcb("member") do
+      id = tool_payload(call_tool("create_match", { "organization_id" => "org_1", "incoming_ids" => [ "txn_in" ] }))["id"]
+      hidden = tool_payload(call_tool("update_match", { "organization_id" => "org_1", "match_id" => id, "hidden" => true }))
+
+      assert_equal true, hidden["hidden"]
+      assert_equal [ "txn_in" ], hidden["incoming_ids"]
+    end
+  end
 end

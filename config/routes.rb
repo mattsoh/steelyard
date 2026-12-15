@@ -81,6 +81,11 @@ Rails.application.routes.draw do
         post "matches",         to: "matches#create"
         patch "matches/:id",    to: "matches#update"
         delete "matches/:id",   to: "matches#destroy"
+        get   "match_comments",          to: "match_comments#show"
+        patch "match_comments",          to: "match_comments#update"
+        post  "match_comments/backfill", to: "match_comments#backfill"
+        post  "match_comments/export",   to: "match_comments#export"
+        post  "match_comments/verify",   to: "match_comments#verify"
       end
     end
   end

@@ -66,6 +66,28 @@ module MatchComments
     match.match_comments.queued.update_all(status: MatchComment.statuses[:failed], error: "Could not be queued for posting", updated_at: Time.current)
   end
 
+  # Where commenting stands for one organization: whether it's on, what a
+  # backfill would cover, and how many comments are in each state. The one
+  # answer the matcher's header, the REST API and the MCP tools all give.
+  def self.status(organization_id)
+    comments = MatchComment.for_organization(organization_id)
+    candidates = backfill_candidates(organization_id)
+    {
+      enabled: enabled?(organization_id),
+      backfill: {
+        matches: candidates.size,
+        comments: candidates.sum { |m| (m.incoming_transaction_ids + m.outgoing_transaction_ids).size },
+        limit: BACKFILL_LIMIT
+      },
+      # On HCB and staying there, whether or not an edit is still on its way.
+      posted: comments.where(status: [ :posted, :outdated ]).count,
+      queued: comments.queued.count,
+      awaiting_export: comments.awaiting_export.count,
+      awaiting_upload: comments.awaiting_upload.count,
+      last_checked_at: comments.awaiting_upload.maximum(:checked_at)&.iso8601
+    }
+  end
+
   def self.enabled?(organization_id)
     OrganizationSetting.where(hcb_organization_id: organization_id, match_comments_enabled: true).exists?
   end

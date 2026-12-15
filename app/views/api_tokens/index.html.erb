@@ -66,7 +66,8 @@
   <h2 class="text-lg font-semibold mb-2">Connect an AI assistant (MCP)</h2>
   <p class="text-gray-600 mb-2 text-sm">
     Steelyard speaks the Model Context Protocol over HTTP, so an assistant can look up
-    unmatched transactions, search for a counterpart, and confirm matches on your behalf.
+    unmatched transactions, search for a counterpart, confirm matches on your behalf, and manage
+    the admin comments Steelyard leaves on HCB.
     In Claude Code:
   </p>
   <pre class="bg-gray-100 rounded p-3 text-xs overflow-x-auto mb-4">claude mcp add --transport http steelyard <%= "#{request.base_url}/mcp" %> \
@@ -83,6 +84,12 @@
   <p class="text-gray-500 text-xs mt-2">
     Endpoints: <code>/api/v1/me</code>, <code>/api/v1/organizations</code>,
     <code>/api/v1/organizations/:id</code>, <code>…/transactions</code>,
-    <code>…/transactions/:id</code>, <code>…/matches</code> (GET, POST, PATCH, DELETE).
+    <code>…/transactions/:id</code>, <code>…/matches</code> (GET, POST, PATCH, DELETE),
+    <code>…/match_comments</code> (GET, PATCH) with <code>/backfill</code>, <code>/export</code> and
+    <code>/verify</code> (POST).
+  </p>
+  <p class="text-gray-500 text-xs mt-2">
+    An organization needs no setup first: the first call loads its history from HCB. While a load is
+    running, calls answer <code>503</code> with <code>Retry-After</code> rather than an empty organization.
   </p>
 </div>

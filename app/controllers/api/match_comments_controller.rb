@@ -59,19 +59,11 @@ class Api::MatchCommentsController < ApplicationController
   #
   # A POST because of that stamp: it changes what the next call returns.
   def export
-    all = ActiveModel::Type::Boolean.new.cast(params[:all])
-    # Rebuilt first, so a download always carries the current wording and the
-    # match as it stands -- not whatever it said when the row was recorded.
-    MatchComments::Refresh.new(organization_id: organization_id, ledger: OrganizationLedger.new(hcb_client, organization_id)).call
-    scope = MatchComment.for_organization(organization_id)
-    scope = all ? scope.unposted : scope.awaiting_export
-
-    rows = nil
-    MatchComment.transaction do
-      comments = scope.includes(:user).order(:match_id, :id).lock("FOR UPDATE OF match_comments").to_a
-      rows = comments.map { |c| export_row(c) }
-      MatchComment.where(id: comments.map(&:id), exported_at: nil).update_all(exported_at: Time.current)
-    end
+    rows = MatchComments::Export.new(
+      organization_id: organization_id,
+      ledger: OrganizationLedger.new(hcb_client, organization_id),
+      all: ActiveModel::Type::Boolean.new.cast(params[:all])
+    ).call
 
     render json: { comments: rows, **status_json }
   end
@@ -97,42 +89,9 @@ class Api::MatchCommentsController < ApplicationController
            status: :conflict
   end
 
+  # `can_change` so the page can say why the switch won't move, rather than
+  # leaving a control that silently does nothing.
   def status_json
-    comments = MatchComment.for_organization(organization_id)
-    candidates = MatchComments.backfill_candidates(organization_id)
-    {
-      enabled: MatchComments.enabled?(organization_id),
-      # So the page can say why the switch won't move, rather than leaving a
-      # control that silently does nothing.
-      can_change: @current_role == "manager",
-      backfill: {
-        matches: candidates.size,
-        comments: candidates.sum { |m| (m.incoming_transaction_ids + m.outgoing_transaction_ids).size },
-        limit: MatchComments::BACKFILL_LIMIT
-      },
-      # On HCB and staying there, whether or not an edit is still on its way.
-      posted: comments.where(status: [ :posted, :outdated ]).count,
-      queued: comments.queued.count,
-      awaiting_export: comments.awaiting_export.count,
-      awaiting_upload: comments.awaiting_upload.count,
-      last_checked_at: comments.awaiting_upload.maximum(:checked_at)&.iso8601
-    }
-  end
-
-  def export_row(comment)
-    {
-      hcb_code: comment.hcb_code,
-      transaction_id: comment.hcb_transaction_id,
-      hcb_url: comment.hcb_transaction_url,
-      content: comment.content,
-      admin_only: true,
-      hcb_user_id: comment.user.hcb_user_id,
-      user_email: comment.user.email,
-      user_name: comment.user.name,
-      match_id: comment.match_id,
-      reason: comment.failed? ? "Posting failed: #{comment.error}" : "Backfill",
-      created_at: comment.created_at.iso8601,
-      previously_exported_at: comment.exported_at&.iso8601
-    }
+    MatchComments.status(organization_id).merge(can_change: @current_role == "manager")
   end
 end

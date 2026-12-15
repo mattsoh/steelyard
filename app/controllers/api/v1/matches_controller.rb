@@ -34,7 +34,8 @@ module Api
           params[:organization_id], params[:id],
           incoming_ids: params.key?(:incoming_ids) ? params[:incoming_ids] : nil,
           outgoing_ids: params.key?(:outgoing_ids) ? params[:outgoing_ids] : nil,
-          note: params.key?(:note) ? params[:note].to_s : nil
+          note: params.key?(:note) ? params[:note].to_s : nil,
+          hidden: params.key?(:hidden) ? params[:hidden] : nil
         )
       end
 

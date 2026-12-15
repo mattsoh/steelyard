@@ -32,6 +32,18 @@ module Mcp
       find the work. Matching is collaborative and immediately visible to everyone
       else working on the organization, so confirm a match when the evidence is
       there, not to tidy up the list.
+
+      An organization can also have HCB admin comments turned on, in which case
+      making, changing or undoing a match writes to HCB as well: each transaction
+      in the match carries an admin-only comment saying what it was matched with,
+      kept in line with the match from then on. get_match_comments says whether
+      that's on.
+
+      An organization nobody has used here before needs no setup -- the first call
+      loads its history from HCB, which takes longer the bigger it is. A tool that
+      answers that transactions are still being loaded means exactly that: wait a
+      few seconds and call it again, rather than reading it as an empty
+      organization.
     TEXT
 
     # JSON-RPC 2.0 error codes.
