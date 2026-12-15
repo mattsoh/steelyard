@@ -6,6 +6,7 @@ class Match < ApplicationRecord
   belongs_to :hidden_by, class_name: "User", foreign_key: :hidden_by_user_id, inverse_of: :hidden_matches, optional: true
 
   has_many :match_transactions, inverse_of: :match, dependent: :destroy
+  has_many :match_comments, inverse_of: :match, dependent: :destroy
   has_many :adjustments, class_name: "MatchAdjustment", inverse_of: :match, dependent: :destroy
 
   validates :hcb_organization_id, presence: true

@@ -7,7 +7,10 @@ module Matches
     # note on its own -- the person writing one is not re-stating which
     # transactions the match pairs, and reading their silence as "no legs"
     # would empty the match.
-    def initialize(match:, user:, incoming_ids: nil, outgoing_ids: nil, note: nil, hidden: nil, transactions_by_id: {})
+    #
+    # `ledger` is what the match's HCB comments are rewritten from (see
+    # MatchComments::Revise). Without one they're left as they are.
+    def initialize(match:, user:, incoming_ids: nil, outgoing_ids: nil, note: nil, hidden: nil, transactions_by_id: {}, ledger: nil)
       @match = match
       @user = user
       @incoming_ids = incoming_ids
@@ -15,6 +18,7 @@ module Matches
       @note = note
       @hidden = hidden
       @transactions_by_id = transactions_by_id
+      @ledger = ledger
     end
 
     def call
@@ -41,6 +45,10 @@ module Matches
         end
       end
 
+      # Before the transaction opens, so it isn't held across a cache read.
+      comment_transactions = transactions_for_comments(incoming + outgoing)
+
+      comments_pending = false
       ActiveRecord::Base.transaction(requires_new: true) do
         replace_legs(incoming, outgoing) if replacing_legs?
         attributes = {}
@@ -51,7 +59,14 @@ module Matches
         attributes[:discrepancy_cents] = discrepancy_cents(incoming, outgoing) if replacing_legs?
         attributes.merge!(hidden_attributes) unless @hidden.nil?
         @match.update!(attributes) if attributes.any?
+        # Recorded with the edit, so the comments can't be left describing a
+        # match that no longer looks like that with nothing to say they are.
+        if comment_transactions
+          comments_pending = MatchComments::Revise.new(match: @match, user: @user, transactions_by_id: comment_transactions).call
+        end
       end
+
+      MatchComments.sync_later(@match, actor: @user) if comments_pending
 
       Result.new(success?: true, match: @match)
     rescue ActiveRecord::RecordNotUnique
@@ -59,6 +74,18 @@ module Matches
     end
 
     private
+
+    # The full transactions the match will pair after this save, for rewriting
+    # its comments -- or nil when there's nothing to rewrite: the save touches
+    # neither the legs nor the note (hiding a match changes nothing a comment
+    # says), or the match has no comments. From the drain only, like every
+    # other place a comment is written from.
+    def transactions_for_comments(ids)
+      return nil unless @ledger && (replacing_legs? || !@note.nil?)
+      return nil unless @match.match_comments.exists?
+
+      ids.uniq.index_with { |id| @ledger.transaction_by_id(id, remote: false) }.compact
+    end
 
     # Who hid it is kept alongside when, so the lists can say whose judgement
     # this was; unhiding clears both rather than leaving a name attached to a

@@ -55,6 +55,25 @@ module Hcb
     # nested form, but only under an organization, and it's deprecated.)
     def comments(transaction_id) = get("/api/v4/comments", transaction_id: transaction_id)
 
+    # The one write this app makes to HCB (see MatchComments). The transaction
+    # travels in the body rather than the path, so there is no segment to
+    # escape. `admin_only` needs the admin:comments:write scope and an HCB
+    # admin behind the token; anyone else is refused with a 403.
+    def create_comment(transaction_id, content:, admin_only: true)
+      write(:post, "/api/v4/comments", transaction_id: transaction_id, content: content, admin_only: admin_only)
+    end
+
+    # Replaces a comment's text. HCB keeps the versions it replaces. Allowed for
+    # an admin on any comment, and for an auditor on their own.
+    def update_comment(comment_id, content:)
+      write(:patch, "/api/v4/comments/#{segment(comment_id)}", content: content)
+    end
+
+    # Same rule as #update_comment for who may.
+    def delete_comment(comment_id)
+      write(:delete, "/api/v4/comments/#{segment(comment_id)}")
+    end
+
     # Refreshes the token now, on the calling thread, so a caller about to fan
     # out concurrent requests (OrganizationTransactions#parallel_pages) does the
     # refresh once here rather than having every worker thread race into
@@ -90,6 +109,25 @@ module Hcb
       # both are only fixable by sending the user through the OAuth flow
       # again to pick up the current scope list.
       raise Hcb::TokenExpiredError, e.message if e.response.status.in?([ 401, 403 ])
+      raise
+    end
+
+    # Unlike #get, a 403 here is left as the OAuth2::Error it is. On a read it
+    # means the token predates a scope and logging in again fixes it; on a
+    # write it can just as well mean this person isn't allowed to do that
+    # (an auditor posting an admin comment), which logging in again won't.
+    def write(verb, path, **body)
+      response = timed do
+        access_token.request(
+          verb,
+          path,
+          body: body.compact.to_json,
+          headers: self.class.headers.merge("Content-Type" => "application/json")
+        )
+      end
+      JSON.parse(response.body)
+    rescue OAuth2::Error => e
+      raise Hcb::TokenExpiredError, e.message if e.response.status == 401
       raise
     end
 

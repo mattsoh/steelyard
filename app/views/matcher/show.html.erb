@@ -31,6 +31,26 @@
         <button type="button" id="btn-download-unbalanced" class="secondary" disabled title="Download every unbalanced match as a CSV, one row per transaction in the match">↓ Unbalanced</button>
       </span>
     </div>
+    <%# Admin comments on HCB for each match made (see MatchComments). A switch
+        rather than a checkbox because it's a standing setting for the whole
+        organization, not a choice about the next match -- and the same height
+        as the buttons around it so it reads as one of the header's controls.
+        Everything after it only appears when there's something to do: a
+        backfill to start, a list to download, or uploads being waited on. %>
+    <div class="stat">
+      <span class="label">HCB admin comments</span>
+      <span class="value stat-buttons">
+        <label class="switch-control" for="match-comments-enabled" id="match-comments-control">
+          <input type="checkbox" role="switch" id="match-comments-enabled" disabled>
+          <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          <span class="switch-text">Comment on match</span>
+          <span class="switch-state" id="match-comments-state">Off</span>
+        </label>
+        <button type="button" id="btn-backfill-comments" class="secondary hidden"></button>
+        <span class="upload-chip hidden" id="match-comments-upload" tabindex="0"></span>
+        <button type="button" id="btn-download-comments" class="secondary hidden"></button>
+      </span>
+    </div>
   </div>
 
   <div class="stats-row">
@@ -261,6 +281,40 @@
       <div class="tray-actions">
         <button type="button" id="cutoff-modal-confirm" class="danger">Change cutoff &amp; remove matches</button>
         <button type="button" id="cutoff-modal-cancel" class="secondary">Cancel</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<%# The backfill choice: past the limit, comments for every earlier match is
+    a decision about how, not just whether. See MatchComments::Backfill. %>
+<div id="backfill-modal-overlay" class="modal-overlay hidden">
+  <div class="modal-box backfill-modal" role="dialog" aria-labelledby="backfill-modal-title">
+    <div class="modal-header">
+      <h3 id="backfill-modal-title">Comment on earlier matches</h3>
+      <button type="button" id="backfill-modal-close" class="modal-close" aria-label="Close">×</button>
+    </div>
+    <div class="modal-body">
+      <p class="backfill-lede" id="backfill-modal-lede"></p>
+      <div class="choice-list">
+        <button type="button" class="choice-card" id="backfill-choose-manual">
+          <span class="choice-icon" aria-hidden="true">📋</span>
+          <span class="choice-body">
+            <span class="choice-title">Download a list for HCB engineering <span class="choice-tag">Recommended</span></span>
+            <span class="choice-text">A CSV of each comment, the HCB code it goes on and who to post it as, for HCB engineering to upload in bulk. Every “Check for new” then looks on HCB for them and marks them done as they appear.</span>
+          </span>
+        </button>
+        <button type="button" class="choice-card" id="backfill-choose-post">
+          <span class="choice-icon" aria-hidden="true">⚡</span>
+          <span class="choice-body">
+            <span class="choice-title" id="backfill-post-title">Post them all now</span>
+            <span class="choice-text">Posted through HCB's API as you, one comment at a time in the background. Slower on HCB's shared rate limit, but nothing for anyone else to do.</span>
+          </span>
+        </button>
+      </div>
+      <div class="backfill-footer">
+        <span class="backfill-error" id="backfill-modal-error"></span>
+        <button type="button" class="secondary" id="backfill-modal-later">Not now</button>
       </div>
     </div>
   </div>

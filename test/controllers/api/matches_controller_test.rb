@@ -1,6 +1,8 @@
 require "test_helper"
 
 class Api::MatchesControllerTest < ActionController::TestCase
+  include ActiveJob::TestHelper
+
   def setup
     @user = User.create!(hcb_user_id: "usr_1", access_token: "a", refresh_token: "b", token_expires_at: 1.hour.from_now)
     incoming = { "id" => "txn_in", "date" => "2026-01-01", "memo" => "Donation", "amount_cents" => 10_000 }
@@ -239,6 +241,67 @@ class Api::MatchesControllerTest < ActionController::TestCase
 
         post :create, params: { organization_id: "org_1", incoming_ids: [ "txn_in" ], outgoing_ids: [] }
         assert_response :conflict
+      end
+    end
+  end
+
+  # On a warm drain the legs a match is validated with are an id and an amount
+  # (OrganizationLedger::Leg) -- not enough to write a comment from, which names
+  # each transaction by memo and date. Creating a match with commenting on used
+  # to hand the comment those legs and fail outright.
+  test "creating a match with HCB comments on writes them from the full transactions" do
+    OrganizationSetting.create!(hcb_organization_id: "org_1", match_comments_enabled: true, updated_by: @user)
+
+    with_memory_cache do
+      Hcb::Client.stub :new, @fake_client do
+        stub_membership("member") do
+          Hcb::OrganizationTransactions.new(@fake_client, "org_1").all
+          assert_kind_of OrganizationLedger::Leg,
+            OrganizationLedger.new(@fake_client, "org_1").write_legs_by_id(%w[txn_in])["txn_in"],
+            "the drain has to be warm for this to exercise the path that failed"
+
+          post :create, params: { organization_id: "org_1", incoming_ids: [ "txn_in" ], outgoing_ids: [ "txn_out" ] }
+          assert_response :created
+        end
+      end
+    end
+
+    comments = Match.last.match_comments.order(:id)
+    assert_equal %w[txn_in txn_out], comments.map(&:hcb_transaction_id)
+    assert_includes comments.first.content, "Donation ($100.00)"
+    assert_includes comments.first.content, "Grant (-$100.00)"
+  end
+
+  test "editing a match rewrites its HCB comments, and undoing it deletes them" do
+    OrganizationSetting.create!(hcb_organization_id: "org_1", match_comments_enabled: true, updated_by: @user)
+
+    with_memory_cache do
+      Hcb::Client.stub :new, @fake_client do
+        stub_membership("member") do
+          Hcb::OrganizationTransactions.new(@fake_client, "org_1").all
+          post :create, params: { organization_id: "org_1", incoming_ids: [ "txn_in" ], outgoing_ids: [ "txn_out" ] }
+          match = Match.last
+          perform_enqueued_jobs
+          assert_equal 2, @fake_client.created_comments.size
+
+          patch :update, params: { organization_id: "org_1", id: match.id, note: "Spring grant" }
+          assert_response :success
+          perform_enqueued_jobs
+
+          assert_equal %w[cmt_1 cmt_2], @fake_client.updated_comments.map { |c| c[:id] }
+          @fake_client.updated_comments.each do |c|
+            assert_includes c[:content], "**Note:** Spring grant"
+            assert_includes c[:content], "Donation ($100.00)"
+          end
+          assert match.match_comments.reload.all?(&:posted?)
+
+          delete :destroy, params: { organization_id: "org_1", id: match.id }
+          assert_response :success
+          perform_enqueued_jobs
+
+          assert_equal %w[cmt_1 cmt_2], @fake_client.deleted_comments
+          assert_empty match.match_comments.reload
+        end
       end
     end
   end

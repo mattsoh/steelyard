@@ -1,7 +1,7 @@
 # Stands in for Hcb::Client in tests so nothing hits the real HCB API.
 # Construct with canned responses for whichever methods a given test exercises.
 class FakeHcbClient
-  attr_reader :transactions_calls, :user_id
+  attr_reader :transactions_calls, :user_id, :created_comments, :updated_comments, :deleted_comments
 
   # `comments` is keyed by transaction id, matching HCB's per-transaction
   # comments endpoint; anything not listed simply has none.
@@ -19,6 +19,9 @@ class FakeHcbClient
     @transactions_calls = 0
     @user_id = user_id
     @comments = comments
+    @created_comments = []
+    @updated_comments = []
+    @deleted_comments = []
     # A redrain fetches the pages of its safety-overlap window concurrently
     # (Hcb::OrganizationTransactions#parallel_pages), so the call counter these
     # tests assert on is incremented from several threads at once.
@@ -82,5 +85,22 @@ class FakeHcbClient
 
   def comments(transaction_id)
     @comments.fetch(transaction_id, [])
+  end
+
+  # Records what would have been posted and answers the way HCB does: the new
+  # comment, with its public id.
+  def create_comment(transaction_id, content:, admin_only: true)
+    @created_comments << { transaction_id: transaction_id, content: content, admin_only: admin_only }
+    { "id" => "cmt_#{@created_comments.size}", "object" => "comment", "content" => content, "admin_only" => admin_only }
+  end
+
+  def update_comment(comment_id, content:)
+    @updated_comments << { id: comment_id, content: content }
+    { "id" => comment_id, "object" => "comment", "content" => content, "admin_only" => true }
+  end
+
+  def delete_comment(comment_id)
+    @deleted_comments << comment_id
+    { "message" => "Comment successfully deleted" }
   end
 end

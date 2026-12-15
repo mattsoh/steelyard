@@ -143,7 +143,7 @@ module PublicApi
     def match(organization_id, match_id)
       org = scope_for(organization_id)
       record = Match.for_organization(org.organization_id)
-        .includes(:created_by, :undone_by, :match_transactions, :adjustments)
+        .includes(:created_by, :undone_by, :match_transactions, :adjustments, :match_comments)
         .find_by(id: match_id)
       raise Error.new("No match #{match_id} in this organization.", status: :not_found) unless record
 
@@ -157,6 +157,9 @@ module PublicApi
         undone_at: record.undone_at&.iso8601,
         undone_by: record.undone_by && display_name(record.undone_by),
         adjustments: record.adjustments.map { |a| { memo: a.memo, amount: money(a.amount_cents) } },
+        # The admin comments this match asked for on HCB and where each one
+        # is; empty for a match made with commenting off. See MatchComments.
+        comments: record.match_comments.sort_by(&:id).map(&:as_json),
         history: history.entries.map(&:as_json)
       )
     end
@@ -175,7 +178,8 @@ module PublicApi
         incoming_ids: incoming,
         outgoing_ids: outgoing,
         note: note.to_s,
-        transactions_by_id: by_id
+        transactions_by_id: by_id,
+        ledger: org.ledger
       ).call
       raise Error.new(result.error, status: result.status) unless result.success?
 
@@ -208,7 +212,8 @@ module PublicApi
         incoming_ids: incoming,
         outgoing_ids: outgoing,
         note: note,
-        transactions_by_id: by_id
+        transactions_by_id: by_id,
+        ledger: org.ledger
       ).call
       raise Error.new(result.error, status: result.status) unless result.success?
 

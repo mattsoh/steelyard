@@ -280,6 +280,7 @@ async function loadAll() {
   allTransactions = [];
   byId = new Map();
   transactionsLoaded = false;
+  renderCommentControls();
   let txData, matchData;
   try {
     const matchesPromise = fetch(`${API_BASE}/api/matches`).then((r) => {
@@ -456,6 +457,9 @@ async function refreshTransactions({ announce }) {
   transactionsRefreshing = true;
   setSyncButtonsDisabled(true);
   if (announce) setSyncNote("checking HCB…");
+  // Alongside, not after: it's a separate look at HCB with its own answer.
+  // The automatic check on load skips it, so opening the page costs nothing.
+  if (announce) verifyUploadedComments();
 
   try {
     const changed = await syncNewTransactions({
@@ -507,6 +511,7 @@ function clearForFullReload() {
   byId = new Map();
   matches = [];
   transactionsLoaded = false;
+  renderCommentControls();
 
   selectedIncomingIds = [];
   selectedOutgoingIds = [];
@@ -656,6 +661,7 @@ function render() {
   renderTray();
   renderMatches();
   updateDownloadButtons();
+  renderCommentControls();
   saveTraySnapshot();
 }
 
@@ -1107,7 +1113,9 @@ async function confirmMatch() {
       }),
     });
     if (!res.ok) {
-      const err = await res.json();
+      // Not every failure answers in JSON (a crash in development is an HTML
+      // page), and one that doesn't still has to say the save didn't happen.
+      const err = await res.json().catch(() => ({}));
       if (res.status === 409) {
         alert(err.error || "Someone else just matched one of these transactions. Refreshing the lists.");
         selectedIncomingIds = [];
@@ -1121,7 +1129,7 @@ async function confirmMatch() {
         await loadAll();
         return;
       }
-      alert(`Could not save ${isEdit ? "changes" : "match"}: ` + err.error);
+      alert(`Could not save ${isEdit ? "changes" : "match"}: ` + (err.error || `the server answered ${res.status}`));
       return;
     }
     // The server returns the full serialized match -- splice it straight into
@@ -1685,6 +1693,296 @@ function updateDownloadButtons() {
   }
 }
 
+// ---- HCB admin comments (see MatchComments on the server) ----
+//
+// The server decides what gets commented and keeps count. This is the switch,
+// the backfill choice, the list download, and the check for uploads that rides
+// along with "Check for new".
+let commentStatus = null;
+let commentsBusy = false;
+// A short-lived "3 found on HCB" after a check turns some up.
+let commentFoundNote = "";
+
+function plural(n, word) {
+  if (n === 1) return `${n} ${word}`;
+  return `${n} ${/(ch|sh|s|x)$/.test(word) ? word + "es" : word + "s"}`;
+}
+
+function renderCommentControls() {
+  const control = document.getElementById("match-comments-control");
+  const toggle = document.getElementById("match-comments-enabled");
+  const state = document.getElementById("match-comments-state");
+  const backfillBtn = document.getElementById("btn-backfill-comments");
+  const listBtn = document.getElementById("btn-download-comments");
+  const chip = document.getElementById("match-comments-upload");
+  const s = commentStatus;
+  const on = !!(s && s.enabled);
+
+  // Locked until the organization's whole history has synced: turning it on
+  // starts a backfill, which counts and describes transactions from that
+  // history -- half a sync would mean comments missing what they're matched to.
+  const syncing = !transactionsLoaded;
+  toggle.checked = on;
+  toggle.disabled = commentsBusy || syncing || !s || !s.can_change;
+  state.textContent = commentsBusy ? "Saving…" : syncing ? "Syncing…" : on ? "On" : "Off";
+  control.classList.toggle("is-on", on);
+  control.classList.toggle("is-syncing", syncing);
+
+  const counts = s && (s.posted || s.queued) ? `\n\n${s.posted} posted${s.queued ? `, ${s.queued} being posted` : ""} so far.` : "";
+  const lock = syncing
+    ? "\n\nWaiting for this organization's transactions to finish syncing from HCB."
+    : s && !s.can_change ? "\n\nOnly managers of this organization can change this." : "";
+  control.title =
+    "When on, confirming a match leaves an admin-only comment on each of its transactions on HCB, posted as whoever made the match." +
+    counts + lock;
+
+  // Earlier matches with no comment yet. Only offered to someone who can act
+  // on it, and only while commenting is on.
+  const backfill = s && s.backfill;
+  if (on && s.can_change && !syncing && backfill && backfill.matches > 0) {
+    backfillBtn.textContent = `Backfill ${plural(backfill.matches, "match")}…`;
+    backfillBtn.title = `${plural(backfill.matches, "match")} made before commenting was turned on ${backfill.matches === 1 ? "has" : "have"} no comment on HCB yet (${plural(backfill.comments, "comment")}).`;
+    backfillBtn.classList.remove("hidden");
+  } else {
+    backfillBtn.classList.add("hidden");
+  }
+  backfillBtn.disabled = commentsBusy;
+
+  // The list for HCB engineering: new rows get the attention; once they've all
+  // gone out it stays as a quieter way to get the file again until HCB has
+  // every one of them.
+  if (s && s.awaiting_export > 0) {
+    listBtn.innerHTML = `↓ List for HCB engineering <span class="count-badge">${s.awaiting_export}</span>`;
+    listBtn.removeAttribute("aria-label");
+    listBtn.title = `Download the ${plural(s.awaiting_export, "comment")} to be added by hand as a CSV: the HCB code, the comment, and the HCB user to post it as. Each comment is in one download; the button offers them all again afterwards.`;
+    listBtn.classList.remove("hidden");
+  } else if (s && s.awaiting_upload > 0) {
+    // Just an icon beside the "awaiting upload" chip it belongs to -- it's the
+    // occasional "I lost the file" action, not something to compete with the
+    // rest of the header for room.
+    listBtn.textContent = "↓";
+    listBtn.title = `Re-download the list: all ${plural(s.awaiting_upload, "comment")} still waiting to appear on HCB.`;
+    listBtn.setAttribute("aria-label", "Re-download the list for HCB engineering");
+    listBtn.classList.remove("hidden");
+  } else {
+    listBtn.classList.add("hidden");
+  }
+  listBtn.disabled = commentsBusy;
+  listBtn.classList.toggle("icon-only", !!(s && s.awaiting_export === 0 && s.awaiting_upload > 0));
+
+  if (s && (s.awaiting_upload > 0 || commentFoundNote)) {
+    // Kept short either way: it shares the header's top row with everything else.
+    chip.innerHTML = commentFoundNote
+      ? `<span class="upload-chip-found">✓ ${escapeHtml(commentFoundNote)}</span> · ${s.awaiting_upload > 0 ? `${s.awaiting_upload} left` : "all done"}`
+      : `<span class="upload-chip-dot" aria-hidden="true"></span>${s.awaiting_upload} awaiting upload`;
+    const checked = s.last_checked_at ? ` Last checked ${new Date(s.last_checked_at).toLocaleString()}.` : " Not checked yet.";
+    chip.title = `Comments handed over to be added by hand. Each “Check for new” looks on HCB for them (by the “generated by Steelyard” line they end with) and marks them done as they appear.${checked}`;
+    chip.classList.remove("hidden");
+  } else {
+    chip.classList.add("hidden");
+  }
+}
+
+// Never throws -- the controls just stay as they were.
+async function loadCommentStatus() {
+  try {
+    const res = await fetch(`${API_BASE}/api/match_comments`);
+    if (!res.ok) return;
+    commentStatus = await res.json();
+    renderCommentControls();
+  } catch (e) {
+    // Leave the controls alone.
+  }
+}
+
+async function postCommentsApi(path, body) {
+  const res = await fetch(`${API_BASE}/api/match_comments${path}`, {
+    method: path ? "POST" : "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  // Every one of these answers with the current status, refusals included.
+  if (data && "enabled" in data) commentStatus = data;
+  return { res, data };
+}
+
+async function setCommentsEnabled(enabled) {
+  if (commentsBusy || !transactionsLoaded) {
+    renderCommentControls();
+    return;
+  }
+  const backfill = commentStatus && commentStatus.backfill;
+  const earlier = backfill && backfill.matches > 0 && backfill.matches <= backfill.limit
+    ? `\n\nThe ${plural(backfill.matches, "match")} already made here will be commented on too.`
+    : "";
+  // Asked once, on the way on: from then on every match anyone makes here
+  // writes to HCB, which is the one thing in this app that does.
+  if (
+    enabled &&
+    !confirm(
+      "Turn on HCB admin comments for this organization?\n\n" +
+        "From now on, every match anyone confirms here leaves an admin-only comment on each of its transactions on HCB, posted as the person who made it." +
+        earlier
+    )
+  ) {
+    renderCommentControls();
+    return;
+  }
+
+  commentsBusy = true;
+  renderCommentControls();
+  try {
+    const { res, data } = await postCommentsApi("", { enabled });
+    if (!res.ok) {
+      alert("Could not change HCB commenting: " + (data.error || "unknown error"));
+      return;
+    }
+  } catch (e) {
+    alert("Could not change HCB commenting. Please try again.");
+    return;
+  } finally {
+    commentsBusy = false;
+    // Redrawn from the server's answer either way, which is what puts the
+    // switch back when the change was refused.
+    renderCommentControls();
+  }
+  if (enabled) startBackfill({ fromToggle: true });
+}
+
+// Up to the limit, earlier matches are just posted -- the confirmation that
+// turned commenting on already said so. Past it, it's the manager's choice.
+async function startBackfill({ fromToggle = false } = {}) {
+  const b = commentStatus && commentStatus.backfill;
+  if (!b || b.matches === 0) return;
+  if (b.matches > b.limit) {
+    showBackfillModal();
+    return;
+  }
+  if (!fromToggle && !confirm(`Post admin comments on HCB for the ${plural(b.matches, "earlier match")} (${plural(b.comments, "comment")})?`)) return;
+  await runBackfill("post", false);
+}
+
+function showBackfillModal() {
+  const b = commentStatus.backfill;
+  document.getElementById("backfill-modal-lede").innerHTML =
+    `<strong>${plural(b.matches, "match")}</strong> made before commenting was turned on ${b.matches === 1 ? "has" : "have"} no comment on HCB yet — ` +
+    `<strong>${plural(b.comments, "comment")}</strong> in all. That's more than ${b.limit}, so choose how they get there:`;
+  document.getElementById("backfill-post-title").textContent = `Post all ${plural(b.comments, "comment")} now`;
+  document.getElementById("backfill-modal-error").textContent = "";
+  setBackfillModalBusy(false);
+  document.getElementById("backfill-modal-overlay").classList.remove("hidden");
+}
+
+function hideBackfillModal() {
+  if (commentsBusy) return;
+  document.getElementById("backfill-modal-overlay").classList.add("hidden");
+}
+
+function setBackfillModalBusy(busy) {
+  for (const id of ["backfill-choose-manual", "backfill-choose-post", "backfill-modal-later", "backfill-modal-close"]) {
+    document.getElementById(id).disabled = busy;
+  }
+}
+
+async function runBackfill(mode, confirmLarge) {
+  if (commentsBusy || !transactionsLoaded) return;
+  commentsBusy = true;
+  setBackfillModalBusy(true);
+  renderCommentControls();
+  let ok = false;
+  try {
+    const { res, data } = await postCommentsApi("/backfill", { mode, confirm: confirmLarge });
+    if (!res.ok) {
+      const msg = data.error || "unknown error";
+      const modalOpen = !document.getElementById("backfill-modal-overlay").classList.contains("hidden");
+      if (modalOpen) document.getElementById("backfill-modal-error").textContent = msg;
+      else alert("Could not backfill comments: " + msg);
+      return;
+    }
+    ok = true;
+  } catch (e) {
+    alert("Could not backfill comments. Please try again.");
+  } finally {
+    commentsBusy = false;
+    setBackfillModalBusy(false);
+    renderCommentControls();
+  }
+  if (!ok) return;
+  document.getElementById("backfill-modal-overlay").classList.add("hidden");
+  // The list is what was asked for, so hand it over straight away rather than
+  // making someone find the button that just appeared.
+  if (mode === "manual") await downloadCommentsCsv();
+}
+
+const COMMENT_CSV_COLUMNS = [
+  ["HCB code", (c) => c.hcb_code],
+  ["Comment", (c) => c.content],
+  ["Admin only", (c) => (c.admin_only ? "yes" : "no")],
+  ["HCB user ID", (c) => c.hcb_user_id],
+  ["User email", (c) => c.user_email],
+  ["User name", (c) => c.user_name],
+  ["Transaction ID", (c) => c.transaction_id],
+  ["HCB URL", (c) => c.hcb_url],
+  ["Match ID", (c) => c.match_id],
+  ["Why", (c) => c.reason],
+  ["Created at", (c) => c.created_at],
+  ["Previously exported at", (c) => c.previously_exported_at],
+];
+
+async function downloadCommentsCsv() {
+  if (commentsBusy || !commentStatus) return;
+  // Nothing new: this is the re-download, so ask for everything.
+  const all = commentStatus.awaiting_export === 0;
+  commentsBusy = true;
+  renderCommentControls();
+  try {
+    const { res, data } = await postCommentsApi("/export", { all });
+    if (!res.ok) {
+      alert("Could not download the list: " + (data.error || "unknown error"));
+      return;
+    }
+    if (data.comments.length === 0) {
+      alert("There's nothing left on the list — every comment is on HCB.");
+      return;
+    }
+    downloadCsv(
+      csvBasename("hcb-comments-for-engineering"),
+      COMMENT_CSV_COLUMNS.map(([header]) => header),
+      data.comments.map((c) => COMMENT_CSV_COLUMNS.map(([, read]) => read(c) ?? ""))
+    );
+  } catch (e) {
+    alert("Could not download the list. Please try again.");
+  } finally {
+    commentsBusy = false;
+    renderCommentControls();
+  }
+}
+
+// Rides along with "Check for new": looks on HCB for comments from the list
+// that someone has since uploaded. Only when there are any to look for, and
+// never in the way -- a failure just leaves the count as it was.
+let commentsVerifying = false;
+async function verifyUploadedComments() {
+  if (commentsVerifying || !commentStatus || commentStatus.awaiting_upload === 0) return;
+  commentsVerifying = true;
+  try {
+    const { res, data } = await postCommentsApi("/verify", {});
+    if (res.ok && data.found > 0) {
+      commentFoundNote = `${data.found} found`;
+      setTimeout(() => {
+        commentFoundNote = "";
+        renderCommentControls();
+      }, 8000);
+    }
+  } catch (e) {
+    // Next "Check for new" tries again.
+  } finally {
+    commentsVerifying = false;
+    renderCommentControls();
+  }
+}
+
 let matchesRefreshing = false;
 
 // Re-fetches just /api/matches (a single fast query) and re-renders -- unlike
@@ -1707,6 +2005,7 @@ async function reloadMatches() {
     // reloadInPlace().
     matches = editingMatchId === null ? data.matches : data.matches.filter((m) => m.id !== editingMatchId);
     render();
+    loadCommentStatus();
     return true;
   } catch (e) {
     return false;
@@ -1818,6 +2117,19 @@ document.getElementById("cutoff-modal-close").addEventListener("click", hideCuto
 document.getElementById("cutoff-modal-overlay").addEventListener("click", (e) => {
   if (e.target.id === "cutoff-modal-overlay") hideCutoffModal();
 });
+
+document.getElementById("match-comments-enabled").addEventListener("change", (e) => setCommentsEnabled(e.target.checked));
+document.getElementById("btn-download-comments").addEventListener("click", downloadCommentsCsv);
+document.getElementById("btn-backfill-comments").addEventListener("click", () => startBackfill());
+document.getElementById("backfill-choose-manual").addEventListener("click", () => runBackfill("manual", false));
+document.getElementById("backfill-choose-post").addEventListener("click", () => runBackfill("post", true));
+document.getElementById("backfill-modal-later").addEventListener("click", hideBackfillModal);
+document.getElementById("backfill-modal-close").addEventListener("click", hideBackfillModal);
+document.getElementById("backfill-modal-overlay").addEventListener("click", (e) => {
+  if (e.target.id === "backfill-modal-overlay") hideBackfillModal();
+});
+document.getElementById("match-comments-upload").addEventListener("click", verifyUploadedComments);
+loadCommentStatus();
 
 document.getElementById("btn-confirm").addEventListener("click", confirmMatch);
 // Typed text is part of the unsaved tray, so it goes to disk with the rest of

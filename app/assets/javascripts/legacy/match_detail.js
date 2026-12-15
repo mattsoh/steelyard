@@ -113,7 +113,7 @@ function matchLegHtml(id) {
     <span class="match-leg-date">${escapeHtml(t.date)}</span>
     <span class="match-leg-memo">${escapeHtml(t.memo)}${matchTxnCodeHtml(t)}</span>
     <span class="match-leg-amount">${fmtDetail(t.amount)}</span>
-    <span class="match-leg-icons"><button type="button" class="match-info-icon" data-txn="${escapeHtml(String(t.id))}" title="View full details">ⓘ</button>${matchTxnLinkHtml(t)}</span>
+    <span class="match-leg-icons"><button type="button" class="match-info-icon" data-txn="${escapeHtml(String(t.id))}" title="View full details">ⓘ</button>${matchTxnLinkHtml(t)}${matchCommentIconHtml(t.id)}</span>
   </div>`;
 }
 
@@ -236,7 +236,78 @@ function matchNoteHtml(m) {
   </div>`;
 }
 
+// The admin comments this match asked for on HCB (see MatchComments on the
+// server), keyed by transaction id. Each leg shows its own comment's state
+// beside its other icons -- the comment belongs to that transaction, so that's
+// where someone looks for it -- and the status line carries a one-badge summary.
+let matchDetailComments = {};
+
+const MATCH_COMMENT_ICON =
+  '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M1.75 1h12.5c.97 0 1.75.78 1.75 1.75v8.5c0 .97-.78 1.75-1.75 1.75H8.06l-3.2 2.73A.75.75 0 0 1 3.6 15.2V13H1.75C.78 13 0 12.22 0 11.25v-8.5C0 1.78.78 1 1.75 1Z"/></svg>';
+
+function matchCommentIconHtml(id) {
+  const c = matchDetailComments[id];
+  if (!c) return "";
+  // Being rewritten after an edit is still a comment that's there to open.
+  if (c.status === "outdated" && c.url) {
+    const title = c.error
+      ? `Admin comment on HCB still says what this match used to be — it couldn't be updated (${c.error}). Tried again the next time the match changes. Open it`
+      : "Admin comment on HCB being updated to match this edit… Open it";
+    return `<a class="match-comment-icon is-outdated${c.error ? " is-stuck" : ""}" href="${escapeHtml(c.url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}">${MATCH_COMMENT_ICON}</a>`;
+  }
+  if (c.status === "posted" && c.url) {
+    return `<a class="match-comment-icon is-posted" href="${escapeHtml(c.url)}" target="_blank" rel="noopener noreferrer" title="Admin comment posted on HCB — open it" aria-label="Open admin comment on HCB">${MATCH_COMMENT_ICON}</a>`;
+  }
+  const titles = {
+    posted: "Admin comment posted on HCB",
+    queued: "Admin comment being posted to HCB…",
+    held: "Admin comment on the list for HCB engineering to upload. Each “Check for new” looks for it on HCB.",
+    failed: `HCB refused this admin comment${c.error ? ` (${c.error})` : ""}, so it's on the list for HCB engineering. Each “Check for new” looks for it on HCB.`,
+    outdated: "Admin comment on HCB being updated to match this edit…",
+    removing: c.error
+      ? `Admin comment couldn't be deleted from HCB (${c.error}). Tried again the next time the match changes.`
+      : "Admin comment being deleted from HCB…",
+  };
+  const title = titles[c.status] || c.status;
+  return `<span class="match-comment-icon is-${escapeHtml(c.status)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}">${MATCH_COMMENT_ICON}</span>`;
+}
+
+// One badge for the whole match. Silent for a match made with commenting off.
+function matchCommentsBadgeHtml(m) {
+  const comments = m.comments || [];
+  if (!comments.length) return "";
+  const count = (status) => comments.filter((c) => c.status === status).length;
+  const byHand = count("held") + count("failed");
+  // An edit or deletion HCB turned down. Nothing else gets it there, so it
+  // outranks everything.
+  const stuck = comments.filter((c) => (c.status === "outdated" || c.status === "removing") && c.error).length;
+  let tone, text, title;
+  if (stuck) {
+    tone = "bad";
+    text = `${stuck} comment${stuck === 1 ? "" : "s"} out of date on HCB`;
+    title = "HCB wouldn't take the change. Hover the speech bubble on each transaction for why. It's tried again the next time this match changes.";
+  } else if (byHand) {
+    tone = count("failed") ? "bad" : "warn";
+    text = `${byHand} comment${byHand === 1 ? "" : "s"} awaiting upload`;
+    title = "On the list for HCB engineering (download it from the matcher header). Each “Check for new” looks for them on HCB. Hover the speech bubble on each transaction for more.";
+  } else if (count("queued")) {
+    tone = "muted";
+    text = "Posting comments to HCB…";
+    title = "Admin comments are being posted in the background.";
+  } else if (count("outdated") + count("removing")) {
+    tone = "muted";
+    text = count("outdated") ? "Updating comments on HCB…" : "Deleting comments from HCB…";
+    title = "The comments on HCB are being brought in line with this match in the background.";
+  } else {
+    tone = "ok";
+    text = "Commented on HCB";
+    title = "Each transaction has an admin comment on HCB. Click a speech bubble to open one.";
+  }
+  return `<span class="comment-badge comment-badge-${tone}" title="${escapeHtml(title)}">${MATCH_COMMENT_ICON}${escapeHtml(text)}</span>`;
+}
+
 function matchDetailBodyHtml(m) {
+  matchDetailComments = Object.fromEntries((m.comments || []).map((c) => [c.transaction_id, c]));
   const balanced = m.discrepancy === 0;
   const statusHtml = `<span class="match-status ${balanced ? "discrepancy-ok" : "discrepancy-bad"}">${balanced ? "Balanced" : `Off by ${fmtDetail(m.discrepancy)}`}</span>`;
   const conflictHtml = m.conflict
@@ -271,7 +342,7 @@ function matchDetailBodyHtml(m) {
 
   return `
     <div class="match-detail-top">
-      <div class="match-detail-status">${statusHtml}${conflictHtml}${hiddenHtml}${hideButtonHtml}</div>
+      <div class="match-detail-status">${statusHtml}${conflictHtml}${hiddenHtml}${matchCommentsBadgeHtml(m)}${hideButtonHtml}</div>
       ${matchProvenanceHtml(m)}
     </div>
     ${noteHtml}

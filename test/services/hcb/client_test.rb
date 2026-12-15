@@ -6,16 +6,24 @@ class Hcb::ClientTest < ActiveSupport::TestCase
   # the thing that matters here is *which* HCB route gets asked, since a route
   # that doesn't exist falls through to v4's catch-all and 404s.
   class RecordingAccessToken
-    attr_reader :requests, :headers
+    attr_reader :requests, :headers, :verbs
 
     def initialize(body = "[]")
       @body = body
       @requests = []
       @headers = []
+      @verbs = []
     end
 
     def get(path, params: {}, headers: {})
       @requests << [ path, params ]
+      @headers << headers
+      Struct.new(:body).new(@body)
+    end
+
+    def request(verb, path, body: nil, headers: {})
+      @verbs << verb
+      @requests << [ path, JSON.parse(body) ]
       @headers << headers
       Struct.new(:body).new(@body)
     end
@@ -31,6 +39,32 @@ class Hcb::ClientTest < ActiveSupport::TestCase
     client_with(token).comments("txn_1")
 
     assert_equal [ [ "/api/v4/comments", { transaction_id: "txn_1" } ] ], token.requests
+  end
+
+  test "create_comment posts an admin-only comment to the shallow comments route as JSON" do
+    token = RecordingAccessToken.new('{"id":"cmt_1"}')
+    response = client_with(token).create_comment("txn_1", content: "Matched")
+
+    assert_equal [ [ "/api/v4/comments", { "transaction_id" => "txn_1", "content" => "Matched", "admin_only" => true } ] ], token.requests
+    assert_equal [ :post ], token.verbs
+    assert_equal "application/json", token.headers.first["Content-Type"]
+    assert_equal "cmt_1", response["id"]
+  end
+
+  test "update_comment patches the comment's own route with the new text" do
+    token = RecordingAccessToken.new('{"id":"cmt_1"}')
+    client_with(token).update_comment("cmt_1", content: "Matched, differently")
+
+    assert_equal [ :patch ], token.verbs
+    assert_equal [ [ "/api/v4/comments/cmt_1", { "content" => "Matched, differently" } ] ], token.requests
+  end
+
+  test "delete_comment deletes the comment's own route" do
+    token = RecordingAccessToken.new('{"message":"Comment successfully deleted"}')
+    client_with(token).delete_comment("cmt_1")
+
+    assert_equal [ :delete ], token.verbs
+    assert_equal [ [ "/api/v4/comments/cmt_1", {} ] ], token.requests
   end
 
   # HCB serves the new transaction engine only to callers that name it; without

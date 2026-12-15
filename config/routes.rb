@@ -115,6 +115,11 @@ Rails.application.routes.draw do
       get    "ledger",            to: "ledger#index"
       get    "ledger/page",       to: "ledger#page"
       patch  "cutoff",            to: "cutoffs#update"
+      get    "match_comments",        to: "match_comments#show"
+      patch  "match_comments",        to: "match_comments#update"
+      post   "match_comments/export", to: "match_comments#export"
+      post   "match_comments/backfill", to: "match_comments#backfill"
+      post   "match_comments/verify", to: "match_comments#verify"
     end
   end
 

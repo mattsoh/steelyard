@@ -69,7 +69,7 @@ class Api::MatchesController < ApplicationController
   # match someone undid should explain that rather than 404.
   def show
     match = Match.for_organization(organization_id)
-      .includes(:created_by, :undone_by, :hidden_by, :match_transactions, :adjustments)
+      .includes(:created_by, :undone_by, :hidden_by, :match_transactions, :adjustments, :match_comments)
       .find_by(id: params[:id])
     return render json: { error: "Match not found." }, status: :not_found unless match
 
@@ -82,6 +82,9 @@ class Api::MatchesController < ApplicationController
       undone_at: match.undone_at&.iso8601,
       undone_by_name: match.undone_by && display_name(match.undone_by),
       adjustments: match.adjustments.map { |a| { memo: a.memo, amount: a.amount_cents / 100.0 } },
+      # The admin comments this match asked for on HCB, and where each one is
+      # (see MatchComments). Empty for any match made with commenting off.
+      comments: match.match_comments.sort_by(&:id).map(&:as_json),
       transactions: referenced_transactions(match, history, ledger),
       history: history.entries.map(&:as_json)
     )
@@ -106,7 +109,8 @@ class Api::MatchesController < ApplicationController
       incoming_ids: incoming_ids,
       outgoing_ids: outgoing_ids,
       note: params[:note].to_s,
-      transactions_by_id: by_id
+      transactions_by_id: by_id,
+      ledger: ledger
     ).call
 
     if result.success?
@@ -147,7 +151,8 @@ class Api::MatchesController < ApplicationController
       outgoing_ids: outgoing_ids,
       note: note,
       hidden: hidden,
-      transactions_by_id: by_id
+      transactions_by_id: by_id,
+      ledger: ledger
     ).call
 
     if result.success?
