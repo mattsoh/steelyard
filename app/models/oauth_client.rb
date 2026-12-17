@@ -20,6 +20,12 @@ class OauthClient < ApplicationRecord
   # short of an unbounded write through an unauthenticated endpoint.
   MAX_REDIRECT_URIS = 10
 
+  # The other half of that bound: a count of URIs limits nothing if each one
+  # may be any length, and "https://claude.ai/" followed by megabytes of path
+  # is a perfectly valid URI on an allowed host. Claude's callback is under 50
+  # bytes; this leaves room for a client that carries a long query string.
+  MAX_REDIRECT_URI_BYTES = 2048
+
   # How long a client nobody ever connected is kept. Registration is open and
   # unauthenticated, so every call to it leaves a row; one that has produced no
   # token after this long was abandoned before anyone approved it (or was never
@@ -81,6 +87,12 @@ class OauthClient < ApplicationRecord
   def redirect_uris_are_usable
     return errors.add(:redirect_uris, "must include at least one URI") if redirect_uris.blank?
     return errors.add(:redirect_uris, "may list at most #{MAX_REDIRECT_URIS} URIs") if redirect_uris.size > MAX_REDIRECT_URIS
+
+    # Checked first, and reported without quoting them: the message below
+    # echoes the URI it refuses, which is no way to answer one sent for its size.
+    if redirect_uris.any? { |uri| uri.to_s.bytesize > MAX_REDIRECT_URI_BYTES }
+      return errors.add(:redirect_uris, "may not include a URI longer than #{MAX_REDIRECT_URI_BYTES} bytes")
+    end
 
     redirect_uris.each do |uri|
       errors.add(:redirect_uris, "#{uri} is not a usable redirect URI") unless Oauth::RedirectUri.registerable?(uri)

@@ -4,7 +4,8 @@ module Oauth
   # client record is inert on its own: it grants nothing until a signed-in user
   # approves it on the consent screen, and then only what that user can already
   # do. Rate-limited because it's the one unauthenticated endpoint here that
-  # writes rows.
+  # writes rows, and its body is capped before it gets this far (see
+  # Middleware::RegistrationBodyLimit).
   class RegistrationsController < PublicController
     rate_limit to: 20, within: 1.minute,
       with: -> { render_oauth_error("invalid_request", "Too many registrations; try again shortly.", status: :too_many_requests) }

@@ -143,6 +143,32 @@ class OauthFlowTest < ActionDispatch::IntegrationTest
     assert_equal "invalid_client_metadata", body["error"]
   end
 
+  # Open to anyone, so the size of what it will read is part of its contract:
+  # refused on the declared length, before Rails parses a byte of it.
+  test "registration refuses an oversized body without reading it" do
+    padding = "x" * Middleware::RegistrationBodyLimit::MAX_BYTES
+    assert_no_difference -> { OauthClient.count } do
+      post "/oauth/register", params: { client_name: "Claude", redirect_uris: [ CLAUDE_CALLBACK ], padding: padding }.to_json,
+           headers: { "Content-Type" => "application/json" }
+    end
+    assert_response :content_too_large
+    assert_equal "invalid_client_metadata", body["error"]
+
+    # Not even valid JSON: a 400 here would mean it had been parsed after all.
+    post "/oauth/register.json", params: "{" + padding, headers: { "Content-Type" => "application/json" }
+    assert_response :content_too_large
+  end
+
+  test "registration refuses a redirect URI too long to be one" do
+    long = "#{CLAUDE_CALLBACK}?#{"a" * OauthClient::MAX_REDIRECT_URI_BYTES}"
+    registered = register_client(redirect_uris: [ CLAUDE_CALLBACK, long ])
+
+    assert_response :bad_request
+    assert_equal "invalid_redirect_uri", registered["error"]
+    # Refused without being quoted back.
+    assert_operator response.body.bytesize, :<, 500
+  end
+
   test "the consent screen requires signing in first, and comes back to itself" do
     client_id = register_client["client_id"]
 

@@ -44,6 +44,20 @@ class OauthClientTest < ActiveSupport::TestCase
     assert OauthClient.register!(name: "Fine", redirect_uris: uris).persisted?
   end
 
+  # The count alone bounds nothing: an allowed host followed by megabytes of
+  # path is still a valid URI.
+  test "a redirect URI over the length limit is rejected, at the limit accepted" do
+    at_limit = CALLBACK + "?" + ("a" * (OauthClient::MAX_REDIRECT_URI_BYTES - CALLBACK.bytesize - 1))
+    assert_equal OauthClient::MAX_REDIRECT_URI_BYTES, at_limit.bytesize
+    assert OauthClient.register!(name: "Fine", redirect_uris: [ at_limit ]).persisted?
+
+    error = assert_raises ActiveRecord::RecordInvalid do
+      OauthClient.register!(name: "Greedy", redirect_uris: [ at_limit + "a" ])
+    end
+    assert_match(/longer than #{OauthClient::MAX_REDIRECT_URI_BYTES} bytes/, error.message)
+    assert_operator error.message.bytesize, :<, 200
+  end
+
   test "a redirect to a host that isn't on the list can't be registered" do
     error = assert_raises ActiveRecord::RecordInvalid do
       OauthClient.register!(name: "Claude", redirect_uris: [ "https://evil.example.com/callback" ])

@@ -23,6 +23,11 @@ module Steelyard
     require_relative "../lib/middleware/malformed_json_response"
     config.middleware.use Middleware::MalformedJsonResponse
 
+    # Refuses an oversized body on the open registration endpoint before Rails
+    # parses it, which no controller is early enough to do -- see the class.
+    require_relative "../lib/middleware/registration_body_limit"
+    config.middleware.use Middleware::RegistrationBodyLimit
+
     # Render our own branded pages for 404/422/400/500 instead of the static
     # files in public/, while still falling back to those files if the app
     # itself is unable to boot.
