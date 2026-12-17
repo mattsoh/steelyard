@@ -26,6 +26,12 @@
     <% end %>
   </p>
 
+  <%# A connection somebody else started and sent the link to looks exactly
+      like one you started: same name, same destination. Approving it connects
+      their Claude, acting as you -- and only the person reading knows which
+      it is. %>
+  <p class="text-sm font-semibold mb-6">Only approve if you clicked Connect in Claude just now.</p>
+
   <%# Turbo off: approving redirects to the client's own origin, and Turbo
       Drive would try to fetch and render that cross-origin response instead of
       letting the browser navigate to it. %>

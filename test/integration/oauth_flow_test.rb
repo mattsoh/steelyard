@@ -169,6 +169,18 @@ class OauthFlowTest < ActionDispatch::IntegrationTest
     assert_operator response.body.bytesize, :<, 500
   end
 
+  # The screen can't tell a connection its reader started from one somebody
+  # else started and sent them the link to. It can only ask.
+  test "the consent screen says to approve only a connection you just started" do
+    client_id = register_client["client_id"]
+    sign_in!
+
+    get "/oauth/authorize", params: authorize_params(client_id)
+
+    assert_response :success
+    assert_select "p", "Only approve if you clicked Connect in Claude just now."
+  end
+
   test "the consent screen requires signing in first, and comes back to itself" do
     client_id = register_client["client_id"]
 
