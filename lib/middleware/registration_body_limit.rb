@@ -21,7 +21,11 @@ module Middleware
     end
 
     def call(env)
-      return too_large if env["PATH_INFO"].to_s.start_with?(PATH_PREFIX) && body_bytes(env) > MAX_BYTES
+      # Compared the way the router will see it. The router squeezes repeated
+      # slashes before matching, so //oauth/register reaches the controller
+      # too, and a check on the raw path would wave it through.
+      path = ActionDispatch::Journey::Router::Utils.normalize_path(env["PATH_INFO"])
+      return too_large if path.start_with?(PATH_PREFIX) && body_bytes(env) > MAX_BYTES
 
       @app.call(env)
     end

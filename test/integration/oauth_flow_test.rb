@@ -159,6 +159,19 @@ class OauthFlowTest < ActionDispatch::IntegrationTest
     assert_response :content_too_large
   end
 
+  # The router squeezes repeated slashes, so these all reach the registration
+  # controller. The limit has to see them as the same endpoint.
+  test "registration refuses an oversized body however the path's slashes are doubled" do
+    padding = "x" * Middleware::RegistrationBodyLimit::MAX_BYTES
+
+    %w[//oauth/register /oauth//register //oauth//register/ /oauth/register/].each do |path|
+      assert_no_difference -> { OauthClient.count }, path do
+        post path, params: "{" + padding, headers: { "Content-Type" => "application/json" }
+      end
+      assert_response :content_too_large, path
+    end
+  end
+
   test "registration refuses a redirect URI too long to be one" do
     long = "#{CLAUDE_CALLBACK}?#{"a" * OauthClient::MAX_REDIRECT_URI_BYTES}"
     registered = register_client(redirect_uris: [ CLAUDE_CALLBACK, long ])
